@@ -148,7 +148,7 @@ function formatYtDlpError(stderrLines, code) {
     .filter((l) => !/^Deprecated Feature:/i.test(l) && !/^WARNING:/i.test(l));
   const joined = cleaned.slice(-3).join(' | ');
   if (/Could not copy .* cookie database|Failed to decrypt with DPAPI/i.test(joined)) {
-    return 'Браузер (Chrome/Edge) блокирует чтение cookies на Windows. Если коллекция публичная — выберите «Без cookies». Если приватная — выберите Firefox или загрузите файл cookies.txt.';
+    return 'Браузер (Chrome/Edge) блокирует чтение cookies на Windows. Если коллекция публичная - выберите «Без cookies». Если приватная - выберите Firefox или загрузите файл cookies.txt.';
   }
   return joined || `yt-dlp завершился с кодом ${code}. Проверьте ссылку или настройки Cookies.`;
 }

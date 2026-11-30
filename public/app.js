@@ -86,7 +86,7 @@
       tabLink: 'Link',
       tabImport: 'Import JSON / TXT',
       tabCapture: 'Reposts & Saved',
-      importDesc: 'Import your official TikTok data export (Settings → Account → Download your data → JSON) to load all Saved Videos, Liked Videos, or Reposts at once — or select any .txt file with TikTok links.',
+      importDesc: 'Import your official TikTok data export (Settings → Account → Download your data → JSON) to load all Saved Videos, Liked Videos, or Reposts at once - or select any .txt file with TikTok links.',
       importFileLabel: 'Select user_data_tiktok.json or .txt file',
       importSelectedBtn: 'Import selected',
       importFoundSummary: 'Found lists in file:',
@@ -95,7 +95,7 @@
       captureDesc: 'TikTok protects Reposts and Saved/Favorites tabs with browser-only signatures. Run this helper on tiktok.com to capture videos as you scroll and send them straight into TikTok Scroller:',
       captureStep1: 'Open your Reposts or Favorites (Saved) tab on tiktok.com in your browser.',
       captureStep2: 'Press F12 → Console, paste the copied script and press Enter (in Chrome, type "allow pasting" first if prompted).',
-      captureStep3: 'Scroll down to load videos, then click "Send to App" on the floating bar — your list will appear here automatically!',
+      captureStep3: 'Scroll down to load videos, then click "Send to App" on the floating bar - your list will appear here automatically!',
       copyCaptureScriptBtn: 'Copy Capture Script',
       refreshCollectionsBtn: 'Refresh collections',
       scriptCopied: 'Capture script copied! Paste it in tiktok.com Console (F12).',
@@ -112,7 +112,7 @@
       modalNamePlaceholder: 'Detected automatically',
       modalCookiesLabel: 'Browser cookies',
       modalCookiesFileLabel: 'Or select a cookies.txt file (for private collections when Chrome is open)',
-      modalCookiesHint: 'Leave "No cookies" for public collections. For private collections, Chrome/Edge lock their cookie database while running — use Firefox or export cookies.txt via the "Get cookies.txt LOCALLY" extension.',
+      modalCookiesHint: 'Leave "No cookies" for public collections. For private collections, Chrome/Edge lock their cookie database while running - use Firefox or export cookies.txt via the "Get cookies.txt LOCALLY" extension.',
       cancel: 'Cancel',
       loadBtn: 'Load',
       helpDialogTitle: 'Keyboard Shortcuts',
@@ -210,7 +210,7 @@
       cookiesNone: 'Без cookies (публичная)',
       loadCollectionBtn: 'Загрузить коллекцию',
       welcomeHint: 'Поддерживаются ссылки на коллекции, профили пользователей, короткие ссылки vm.tiktok.com и списки ссылок.',
-      resizeHandleTitle: 'Потяните, чтобы увеличить или уменьшить плеер (двойной клик — сброс)',
+      resizeHandleTitle: 'Потяните, чтобы увеличить или уменьшить плеер (двойной клик - сброс)',
       resizeHandleAria: 'Изменить размер окна плеера',
       loadingVideo: 'Загрузка видео…',
       videoErrorTitle: 'Не удалось воспроизвести это видео',
@@ -245,16 +245,16 @@
       tabLink: 'Ссылка',
       tabImport: 'Импорт JSON / TXT',
       tabCapture: 'Репосты и Сохранённые',
-      importDesc: 'Загрузите официальный экспорт данных TikTok (Настройки → Аккаунт → Скачать ваши данные → JSON), чтобы сразу добавить все Сохранённые видео, Лайки или Репосты — либо выберите любой .txt файл со ссылками.',
+      importDesc: 'Загрузите официальный экспорт данных TikTok (Настройки → Аккаунт → Скачать ваши данные → JSON), чтобы сразу добавить все Сохранённые видео, Лайки или Репосты - либо выберите любой .txt файл со ссылками.',
       importFileLabel: 'Выберите user_data_tiktok.json или .txt файл',
       importSelectedBtn: 'Импортировать выбранное',
       importFoundSummary: 'Найдены списки в файле:',
       importNoVideos: 'В этом файле не найдено ссылок на видео TikTok.',
       importSuccess: 'Импортировано видео: {n} (коллекций: {c})!',
-      captureDesc: 'TikTok защищает вкладки «Репосты» и «Избранное» браузерной подписью. Запустите этот помощник на вкладке tiktok.com — он соберёт видео при прокрутке и отправит их прямо в программу:',
+      captureDesc: 'TikTok защищает вкладки «Репосты» и «Избранное» браузерной подписью. Запустите этот помощник на вкладке tiktok.com - он соберёт видео при прокрутке и отправит их прямо в программу:',
       captureStep1: 'Откройте свою вкладку «Репосты» или «Избранное» (Сохранённые) на сайте tiktok.com в браузере.',
       captureStep2: 'Нажмите F12 → Console, вставьте скопированный скрипт и нажмите Enter (в Chrome сначала введите «allow pasting», если попросит).',
-      captureStep3: 'Прокрутите список вниз и нажмите «Send to App» на плавающей панели — список сразу появится здесь!',
+      captureStep3: 'Прокрутите список вниз и нажмите «Send to App» на плавающей панели - список сразу появится здесь!',
       copyCaptureScriptBtn: 'Скопировать скрипт-сборщик',
       refreshCollectionsBtn: 'Обновить коллекции',
       scriptCopied: 'Скрипт скопирован! Вставьте его в Console (F12) на tiktok.com.',
@@ -271,7 +271,7 @@
       modalNamePlaceholder: 'Определится автоматически',
       modalCookiesLabel: 'Cookies браузера',
       modalCookiesFileLabel: 'Или выберите файл cookies.txt (для приватных коллекций, если Chrome открыт)',
-      modalCookiesHint: 'Если коллекция публичная — оставьте «Без cookies». Для приватной коллекции Chrome/Edge блокируют свою базу cookies, пока открыты — используйте Firefox или экспортируйте cookies.txt расширением Get cookies.txt LOCALLY.',
+      modalCookiesHint: 'Если коллекция публичная - оставьте «Без cookies». Для приватной коллекции Chrome/Edge блокируют свою базу cookies, пока открыты - используйте Firefox или экспортируйте cookies.txt расширением Get cookies.txt LOCALLY.',
       cancel: 'Отмена',
       loadBtn: 'Загрузить',
       helpDialogTitle: 'Горячие клавиши',
@@ -1725,7 +1725,7 @@
           : t('notInstalled');
       }
       if (el.nodeStatusText) {
-        el.nodeStatusText.textContent = t('installedVer', { v: s.nodeVersion || '—' });
+        el.nodeStatusText.textContent = t('installedVer', { v: s.nodeVersion || '-' });
       }
       if (el.appUpdateStatusText) {
         el.appUpdateStatusText.textContent = `v${s.appVersion || '1.0.0'}`;
