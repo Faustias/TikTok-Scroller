@@ -25,7 +25,7 @@ TikTok's official web and mobile apps struggle with large collections (500–200
 ## Quick Start (Windows)
 
 1. Download or clone this repository.
-2. Double-click **`Setup.bat`** — it checks for `Node.js` and `yt-dlp` (installing them via `winget` if missing), creates a Desktop shortcut with the app icon, and launches the app.
+2. Double-click **`Setup.bat`** - it checks for `Node.js` and `yt-dlp` (installing them via `winget` if missing), creates a Desktop shortcut with the app icon, and launches the app.
 3. Next time, launch directly from the **TikTok Scroller** Desktop shortcut or **`TikTokScroller.vbs`** (no console window).
 
 ### Manual Start (any OS)
@@ -64,7 +64,7 @@ If TikTok changes its webpage structure and videos stop loading, update `yt-dlp`
 
 Локальная программа для ПК, которая заменяет скроллер больших коллекций TikTok без зависаний и скачивания всех видео на диск.
 
-- **Установка на Windows**: запустите **`Setup.bat`** — он сам проверит и установит `Node.js` и `yt-dlp` через `winget`, создаст ярлык на рабочем столе и откроет программу.
+- **Установка на Windows**: запустите **`Setup.bat`** - он сам проверит и установит `Node.js` и `yt-dlp` через `winget`, создаст ярлык на рабочем столе и откроет программу.
 - **Язык**: переключение **EN / RU** находится в правом нижнем углу окна.
 - **Обновление `yt-dlp`**: кнопка **«Обновить yt-dlp»** внутри окна `?` или файл **`Update-yt-dlp.bat`**.
 
