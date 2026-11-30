@@ -1,0 +1,490 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>TikTok Collection Scroller</title>
+  <link rel="icon" type="image/png" href="/icon.png">
+  <link rel="icon" href="/favicon.ico" sizes="any">
+  <link rel="apple-touch-icon" href="/icon.png">
+  <link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+  <div class="app-shell" id="appShell">
+    <!-- Left Sidebar -->
+    <aside class="sidebar" id="sidebar" data-i18n-aria="sidebarAria" aria-label="Collections and video list">
+      <div class="sidebar-header">
+        <div class="brand">
+          <img class="brand-logo" src="/logo.png" alt="TT Scroller" width="22" height="22">
+          <span class="brand-title">TT Scroller</span>
+        </div>
+        <div class="sidebar-header-actions">
+          <button type="button" class="btn btn-primary btn-sm" id="openAddModalBtn" data-i18n="addCollectionBtn" data-i18n-title="addCollectionBtnTitle" title="Paste a collection link">
+            + Collection
+          </button>
+          <button type="button" class="icon-btn" id="toggleSidebarBtn" data-i18n-title="collapseSidebar" data-i18n-aria="collapseSidebar" title="Hide sidebar (B)" aria-label="Hide sidebar">
+            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 18 9 12 15 6"/></svg>
+          </button>
+        </div>
+      </div>
+
+      <!-- Saved Collections List -->
+      <section class="collections-section" data-i18n-aria="myCollections" aria-label="My collections">
+        <div class="section-label">
+          <span data-i18n="myCollections">My collections</span>
+          <span class="badge" id="collectionsCountBadge">0</span>
+        </div>
+        <div class="collections-list scroller" id="collectionsList">
+          <div class="empty-mini" data-i18n="noCollections">No saved collections</div>
+        </div>
+      </section>
+
+      <!-- Active Collection Controls & Virtualized Video List -->
+      <section class="playlist-section" data-i18n-aria="videosInCollection" aria-label="Videos in collection">
+        <div class="playlist-toolbar">
+          <div class="playlist-title-row">
+            <h2 class="playlist-title" id="activeCollectionTitle" data-i18n="selectCollection">Select a collection</h2>
+            <div class="playlist-actions" id="activeCollectionActions" hidden>
+              <button type="button" class="icon-btn" id="syncCollectionBtn" data-i18n-title="syncCollection" data-i18n-aria="syncCollection" title="Fetch new videos from TikTok" aria-label="Refresh collection">
+                <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16"/><path d="M16 16h5v5"/></svg>
+              </button>
+              <button type="button" class="icon-btn danger" id="deleteCollectionBtn" data-i18n-title="deleteCollection" data-i18n-aria="deleteCollection" title="Remove collection from list" aria-label="Delete collection">
+                <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6"/><path d="M14 11v6"/><path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"/></svg>
+              </button>
+            </div>
+          </div>
+
+          <div class="load-banner" id="loadBanner" hidden>
+            <div class="load-banner-left">
+              <span class="spinner-xs" aria-hidden="true"></span>
+              <span id="loadBannerText" data-i18n="loadingList">Loading list…</span>
+            </div>
+            <button type="button" class="btn-link" id="stopLoadBtn" data-i18n="stop">Stop</button>
+          </div>
+
+          <div class="filter-row">
+            <input type="search" id="searchInput" class="input input-sm" data-i18n-placeholder="searchPlaceholder" data-i18n-aria="searchPlaceholder" placeholder="Search by author or text…" aria-label="Search videos">
+            <div class="jump-group">
+              <input type="number" id="jumpInput" class="input input-sm jump-input" min="1" placeholder="#" data-i18n-aria="jumpAria" aria-label="Jump to video number">
+              <button type="button" class="btn btn-secondary btn-sm" id="jumpBtn" data-i18n="goBtn" data-i18n-title="jumpAria" title="Jump to number">Go</button>
+            </div>
+          </div>
+        </div>
+
+        <!-- True Virtualized Scroller: renders only visible rows even for 10,000+ videos -->
+        <div class="virtual-list scroller" id="virtualList" tabindex="0" data-i18n-aria="videoListAria" aria-label="Video list">
+          <div class="virtual-spacer" id="virtualSpacer"></div>
+          <div class="virtual-viewport" id="virtualViewport"></div>
+        </div>
+      </section>
+    </aside>
+
+    <!-- Main Video Stage -->
+    <main class="stage" id="stage">
+      <!-- Top Floating Bar -->
+      <header class="stage-topbar">
+        <div class="topbar-left">
+          <button type="button" class="icon-btn glass" id="expandSidebarBtn" data-i18n-title="expandSidebar" data-i18n-aria="expandSidebar" title="Show sidebar (B)" aria-label="Show sidebar" hidden>
+            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6"/></svg>
+          </button>
+          <div class="position-pill glass" id="positionPill" hidden>
+            <span id="positionCurrent">0</span>
+            <span class="muted">/</span>
+            <span id="positionTotal">0</span>
+          </div>
+        </div>
+
+        <div class="topbar-right">
+          <button type="button" class="icon-btn updates-btn" id="updatesBtn" data-i18n-title="updatesBtnTitle" data-i18n-aria="updatesBtnTitle" title="Install & Updates (yt-dlp, Node.js, App)">
+            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+          </button>
+          <button type="button" class="icon-btn glass" id="helpBtn" data-i18n-title="helpTitle" data-i18n-aria="helpTitle" title="Keyboard shortcuts (?)" aria-label="Keyboard shortcuts">
+            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
+          </button>
+        </div>
+      </header>
+
+      <!-- Empty Welcome State -->
+      <div class="welcome-state" id="welcomeState">
+        <div class="welcome-card">
+          <img class="welcome-logo" src="/icon.png" alt="TikTok Collection Scroller" width="64" height="64">
+          <h1>TikTok Collection Scroller</h1>
+          <p class="welcome-desc" data-i18n="welcomeDesc">
+            Watch huge TikTok collections without lag or scroll resets.
+            Only the current video stays in memory while the full list streams in the background and saves locally.
+          </p>
+          <form class="quick-form" id="quickAddForm">
+            <input
+              type="url"
+              id="quickUrlInput"
+              class="input input-lg"
+              data-i18n-placeholder="quickUrlPlaceholder"
+              placeholder="Paste a collection link: https://www.tiktok.com/@user/collection/..."
+              required
+            >
+            <div class="quick-form-row">
+              <label class="select-label">
+                <span data-i18n="cookiesLabelPrivate">Browser cookies (for private collections):</span>
+                <select id="quickCookiesSelect" class="input input-sm">
+                  <option value="none" data-i18n="cookiesNone">No cookies (public)</option>
+                  <option value="chrome">Google Chrome</option>
+                  <option value="edge">Microsoft Edge</option>
+                  <option value="firefox">Mozilla Firefox</option>
+                  <option value="brave">Brave</option>
+                  <option value="opera">Opera</option>
+                  <option value="vivaldi">Vivaldi</option>
+                </select>
+              </label>
+              <button type="submit" class="btn btn-primary btn-lg" data-i18n="loadCollectionBtn">Load collection</button>
+            </div>
+          </form>
+          <p class="welcome-hint" data-i18n="welcomeHint">
+            Supports TikTok collections, user profiles, short vm.tiktok.com links, and multi-line video URL lists.
+          </p>
+        </div>
+      </div>
+
+      <!-- Active Player Container (Strictly 1 <video> element in DOM!) -->
+      <div class="player-area" id="playerArea" hidden>
+        <div class="video-frame-wrap" id="videoFrameWrap">
+          <button
+            type="button"
+            class="player-resize-handle"
+            id="playerResizeHandle"
+            data-i18n-title="resizeHandleTitle"
+            data-i18n-aria="resizeHandleAria"
+            title="Drag to resize player (double-click to reset)"
+            aria-label="Resize video player"
+          >
+            <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <polyline points="14 4 4 4 4 14"/>
+              <line x1="4" y1="4" x2="12" y2="12"/>
+            </svg>
+          </button>
+          <div class="video-frame" id="videoFrame">
+            <!-- Blurred ambient background from poster -->
+            <img class="ambient-bg" id="ambientBg" alt="" aria-hidden="true">
+
+            <video
+              id="videoPlayer"
+              class="video-el"
+              playsinline
+              preload="auto"
+            ></video>
+
+            <!-- Photo Mode / Image Carousel Viewer -->
+            <div class="photo-carousel" id="photoCarousel" hidden>
+              <img id="photoSlideImg" class="photo-slide-img" alt="">
+              <audio id="photoAudio" loop preload="auto"></audio>
+              <div class="photo-counter glass" id="photoCounter" hidden>1 / 1</div>
+              <button type="button" class="photo-nav photo-nav-prev" id="photoPrevBtn" data-i18n-aria="prevPhotoAria" aria-label="Previous photo" hidden>
+                <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 18 9 12 15 6"/></svg>
+              </button>
+              <button type="button" class="photo-nav photo-nav-next" id="photoNextBtn" data-i18n-aria="nextPhotoAria" aria-label="Next photo" hidden>
+                <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6"/></svg>
+              </button>
+              <div class="photo-dots" id="photoDots" hidden></div>
+            </div>
+
+            <!-- Center Play/Pause Flash Indicator -->
+            <div class="center-indicator" id="centerIndicator" aria-hidden="true"></div>
+
+            <!-- Loading Overlay -->
+            <div class="video-loading" id="videoLoading" hidden>
+              <div class="spinner-lg" aria-hidden="true"></div>
+              <span id="videoLoadingText" data-i18n="loadingVideo">Loading video…</span>
+            </div>
+
+            <!-- Error / Slideshow Fallback Overlay -->
+            <div class="video-error" id="videoError" hidden>
+              <div class="video-error-box">
+                <div class="error-icon" aria-hidden="true">!</div>
+                <p class="error-title" data-i18n="videoErrorTitle">Could not play this video</p>
+                <p class="error-detail" id="videoErrorDetail"></p>
+                <div class="error-actions">
+                  <button type="button" class="btn btn-secondary" id="retryVideoBtn" data-i18n="retry">Retry</button>
+                  <a class="btn btn-secondary" id="errorOpenOriginal" href="#" target="_blank" rel="noopener noreferrer" data-i18n="openInTikTok">Open in TikTok</a>
+                  <button type="button" class="btn btn-primary" id="errorNextBtn" data-i18n="nextDown">Next ↓</button>
+                </div>
+              </div>
+            </div>
+
+            <!-- Bottom Metadata & Scrubber Overlay -->
+            <div class="video-overlay-bottom">
+              <div class="video-meta">
+                <div class="video-author-row">
+                  <a class="video-author" id="videoAuthor" href="#" target="_blank" rel="noopener noreferrer">@author</a>
+                  <span class="video-stats" id="videoStats"></span>
+                </div>
+                <p class="video-caption" id="videoCaption"></p>
+              </div>
+
+              <div class="player-controls">
+                <button type="button" class="ctrl-btn" id="playPauseBtn" data-i18n-title="playPauseTitle" data-i18n-aria="playPauseTitle" title="Play / Pause (Space)" aria-label="Play or pause">
+                  <svg id="playIcon" viewBox="0 0 24 24" width="18" height="18" fill="currentColor"><polygon points="6 4 20 12 6 20 6 4"/></svg>
+                  <svg id="pauseIcon" viewBox="0 0 24 24" width="18" height="18" fill="currentColor" hidden><rect x="6" y="4" width="4" height="16"/><rect x="14" y="4" width="4" height="16"/></svg>
+                </button>
+
+                <span class="time-label" id="timeCurrent">0:00</span>
+                <input type="range" class="seek-slider" id="seekSlider" min="0" max="1000" value="0" data-i18n-aria="seekAria" aria-label="Playback position">
+                <span class="time-label" id="timeDuration">0:00</span>
+
+                <div class="volume-wrap">
+                  <button type="button" class="ctrl-btn" id="muteBtn" data-i18n-title="muteTitle" data-i18n-aria="muteTitle" title="Mute / Unmute (M)" aria-label="Mute or unmute">
+                    <svg id="volHighIcon" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14"/></svg>
+                    <svg id="volMuteIcon" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" hidden><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><line x1="23" y1="9" x2="17" y2="15"/><line x1="17" y1="9" x2="23" y2="15"/></svg>
+                  </button>
+                  <input type="range" class="volume-slider" id="volumeSlider" min="0" max="1" step="0.02" value="0.85" data-i18n-aria="volumeAria" aria-label="Volume">
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Right Vertical Action Rail -->
+        <div class="action-rail" data-i18n-aria="navAria" aria-label="Navigation and controls">
+          <button type="button" class="rail-btn" id="prevBtn" data-i18n-title="prevVideoTitle" data-i18n-aria="prevVideoTitle" title="Previous video (↑ / W / Wheel Up)" aria-label="Previous video">
+            <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="18 15 12 9 6 15"/></svg>
+          </button>
+
+          <button type="button" class="rail-btn primary-nav" id="nextBtn" data-i18n-title="nextVideoTitle" data-i18n-aria="nextVideoTitle" title="Next video (↓ / S / Wheel Down)" aria-label="Next video">
+            <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"/></svg>
+          </button>
+
+          <div class="rail-divider"></div>
+
+          <button type="button" class="rail-btn" id="autoNextBtn" data-i18n-title="autoNextTitle" title="Auto-advance to next video (A)" aria-pressed="false">
+            <svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="5 4 15 12 5 20 5 4"/><line x1="19" y1="5" x2="19" y2="19"/></svg>
+            <span class="rail-label" data-i18n="railAuto">Auto</span>
+          </button>
+
+          <button type="button" class="rail-btn" id="speedBtn" data-i18n-title="speedTitle" title="Playback speed">
+            <span class="rail-text" id="speedBtnText">1x</span>
+            <span class="rail-label" data-i18n="railSpeed">Speed</span>
+          </button>
+
+          <button type="button" class="rail-btn" id="randomBtn" data-i18n-title="randomTitle" title="Random video (R)">
+            <svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="16 3 21 3 21 8"/><line x1="4" y1="20" x2="21" y2="3"/><polyline points="21 16 21 21 16 21"/><line x1="15" y1="15" x2="21" y2="21"/><line x1="4" y1="4" x2="9" y2="9"/></svg>
+            <span class="rail-label" data-i18n="railRandom">Random</span>
+          </button>
+
+          <button type="button" class="rail-btn" id="commentsBtn" data-i18n-title="commentsBtnTitle" title="Comments (C)" aria-pressed="false">
+            <svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
+            <span class="rail-label" id="commentsBtnLabel" data-i18n="railComments">Comments</span>
+          </button>
+
+          <a class="rail-btn" id="openTikTokBtn" href="#" target="_blank" rel="noopener noreferrer" data-i18n-title="openOriginalTitle" title="Open original on TikTok (O)">
+            <svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/><polyline points="15 3 21 3 21 9"/><line x1="10" y1="14" x2="21" y2="3"/></svg>
+            <span class="rail-label">TikTok</span>
+          </a>
+        </div>
+      </div>
+
+      <!-- On-Demand Comments Slide-In Panel -->
+      <aside class="comments-drawer" id="commentsDrawer" data-i18n-aria="commentsTitle" aria-label="Comments" hidden>
+        <div class="comments-header">
+          <div class="comments-header-title">
+            <h2 data-i18n="commentsTitle">Comments</h2>
+            <span class="badge" id="commentsCountBadge">0</span>
+          </div>
+          <button type="button" class="icon-btn" id="closeCommentsBtn" data-i18n-aria="close" aria-label="Close">✕</button>
+        </div>
+        <div class="comments-body scroller" id="commentsList"></div>
+        <div class="comments-footer" id="commentsFooter" hidden>
+          <button type="button" class="btn btn-secondary btn-sm" id="loadMoreCommentsBtn" data-i18n="loadMoreComments">Load more</button>
+        </div>
+      </aside>
+
+      <!-- Bottom-Right Language Switcher -->
+      <div class="lang-switcher glass" id="langSwitcher" role="group" aria-label="Language">
+        <button type="button" class="lang-btn active" data-lang="en" aria-pressed="true">EN</button>
+        <button type="button" class="lang-btn" data-lang="ru" aria-pressed="false">RU</button>
+      </div>
+    </main>
+  </div>
+
+  <!-- Native Modal Dialog: Add Collection / Import / Browser Capture -->
+  <dialog id="addCollectionDialog" class="modal" closedby="any" aria-labelledby="addDialogTitle">
+    <div class="modal-header">
+      <h1 id="addDialogTitle" data-i18n="modalAddTitle">Add TikTok Collection</h1>
+      <form method="dialog">
+        <button type="submit" value="cancel" class="icon-btn" data-i18n-aria="close" aria-label="Close">✕</button>
+      </form>
+    </div>
+
+    <div class="modal-tabs" role="tablist" id="addModalTabs">
+      <button type="button" class="modal-tab active" role="tab" aria-selected="true" data-tab="link" data-i18n="tabLink">Link</button>
+      <button type="button" class="modal-tab" role="tab" aria-selected="false" data-tab="import" data-i18n="tabImport">Import JSON / TXT</button>
+      <button type="button" class="modal-tab" role="tab" aria-selected="false" data-tab="capture" data-i18n="tabCapture">Reposts &amp; Saved</button>
+    </div>
+
+    <!-- Tab 1: Direct Link -->
+    <form id="modalAddForm" class="modal-body tab-panel" data-panel="link">
+      <label class="field">
+        <span data-i18n="modalUrlLabel">Collection link, user profile, or list of video URLs (one per line)</span>
+        <textarea
+          id="modalUrlInput"
+          class="input textarea"
+          rows="3"
+          placeholder="https://www.tiktok.com/@username/collection/Name-7123456789..."
+          required
+          autofocus
+        ></textarea>
+      </label>
+
+      <div class="field-grid">
+        <label class="field">
+          <span data-i18n="modalNameLabel">Name (optional)</span>
+          <input type="text" id="modalTitleInput" class="input" data-i18n-placeholder="modalNamePlaceholder" placeholder="Detected automatically">
+        </label>
+
+        <label class="field">
+          <span data-i18n="modalCookiesLabel">Browser cookies</span>
+          <select id="modalCookiesSelect" class="input">
+            <option value="none" data-i18n="cookiesNone">No cookies (public)</option>
+            <option value="chrome">Google Chrome</option>
+            <option value="edge">Microsoft Edge</option>
+            <option value="firefox">Mozilla Firefox</option>
+            <option value="brave">Brave</option>
+            <option value="opera">Opera</option>
+            <option value="vivaldi">Vivaldi</option>
+          </select>
+        </label>
+      </div>
+
+      <label class="field">
+        <span data-i18n="modalCookiesFileLabel">Or select a cookies.txt file (for private collections when Chrome is open)</span>
+        <input type="file" id="modalCookiesFile" class="input input-sm" accept=".txt">
+      </label>
+
+      <p class="field-hint" data-i18n="modalCookiesHint">
+        Leave "No cookies" for public collections. For private collections, Chrome/Edge lock their cookie database while running — use Firefox or export cookies.txt via the "Get cookies.txt LOCALLY" extension.
+      </p>
+
+      <div class="modal-footer">
+        <button type="button" class="btn btn-secondary" id="cancelAddModalBtn" data-i18n="cancel">Cancel</button>
+        <button type="submit" class="btn btn-primary" data-i18n="loadBtn">Load</button>
+      </div>
+    </form>
+
+    <!-- Tab 2: Import TikTok Data Export JSON / TXT -->
+    <div id="importTabPanel" class="modal-body tab-panel" data-panel="import" hidden>
+      <p class="field-hint" data-i18n="importDesc">
+        Import your official TikTok data export (Settings → Account → Download your data → JSON) to load all Saved Videos, Liked Videos, or Reposts at once — or select any .txt file with TikTok links.
+      </p>
+
+      <label class="field">
+        <span data-i18n="importFileLabel">Select user_data_tiktok.json or .txt file</span>
+        <input type="file" id="importFileInput" class="input input-sm" accept=".json,.txt">
+      </label>
+
+      <div id="importPreviewBox" class="import-preview" hidden>
+        <div class="import-preview-header" id="importPreviewSummary"></div>
+        <div class="import-categories" id="importCategoriesList"></div>
+      </div>
+
+      <div class="modal-footer">
+        <button type="button" class="btn btn-secondary" id="cancelImportBtn" data-i18n="cancel">Cancel</button>
+        <button type="button" class="btn btn-primary" id="runImportBtn" data-i18n="importSelectedBtn" disabled>Import selected</button>
+      </div>
+    </div>
+
+    <!-- Tab 3: Live Browser Capture for Reposts & Saved -->
+    <div id="captureTabPanel" class="modal-body tab-panel" data-panel="capture" hidden>
+      <p class="field-hint" data-i18n="captureDesc">
+        TikTok protects Reposts and Saved/Favorites tabs with browser-only signatures. Run this helper on tiktok.com to capture videos as you scroll and send them straight into TikTok Scroller:
+      </p>
+
+      <ol class="capture-steps">
+        <li data-i18n="captureStep1">Open your <strong>Reposts</strong> or <strong>Favorites (Saved)</strong> tab on tiktok.com in your browser.</li>
+        <li data-i18n="captureStep2">Press <kbd>F12</kbd> → <strong>Console</strong>, paste the copied script and press <kbd>Enter</kbd> (in Chrome, type <code>allow pasting</code> first if asked).</li>
+        <li data-i18n="captureStep3">Scroll down to load videos, then click <strong>Send to App</strong> on the floating bar — your list will appear here automatically!</li>
+      </ol>
+
+      <div class="capture-actions">
+        <button type="button" class="btn btn-primary" id="copyCaptureScriptBtn" data-i18n="copyCaptureScriptBtn">Copy Capture Script</button>
+        <button type="button" class="btn btn-secondary" id="refreshAfterCaptureBtn" data-i18n="refreshCollectionsBtn">Refresh collections</button>
+      </div>
+    </div>
+  </dialog>
+
+  <!-- Native Modal Dialog: Keyboard Shortcuts -->
+  <dialog id="helpDialog" class="modal modal-sm" closedby="any" aria-labelledby="helpDialogTitle">
+    <div class="modal-header">
+      <h1 id="helpDialogTitle" data-i18n="helpDialogTitle">Keyboard Shortcuts</h1>
+      <form method="dialog">
+        <button type="submit" value="close" class="icon-btn" data-i18n-aria="close" aria-label="Close" autofocus>✕</button>
+      </form>
+    </div>
+    <div class="modal-body shortcuts-list">
+      <div class="shortcut-row"><span data-i18n="scNext">Next video</span><span><kbd>↓</kbd> / <kbd>S</kbd> / <kbd data-i18n="scWheel">Wheel</kbd></span></div>
+      <div class="shortcut-row"><span data-i18n="scPrev">Previous video</span><span><kbd>↑</kbd> / <kbd>W</kbd> / <kbd data-i18n="scWheel">Wheel</kbd></span></div>
+      <div class="shortcut-row"><span data-i18n="scPlayPause">Play / Pause</span><kbd data-i18n="scSpace">Space</kbd></div>
+      <div class="shortcut-row"><span data-i18n="scSeek">Seek ±5 sec</span><span><kbd>←</kbd> / <kbd>→</kbd></span></div>
+      <div class="shortcut-row"><span data-i18n="scMute">Mute / Unmute</span><kbd>M</kbd></div>
+      <div class="shortcut-row"><span data-i18n="scAuto">Auto-advance</span><kbd>A</kbd></div>
+      <div class="shortcut-row"><span data-i18n="scRandom">Random video</span><kbd>R</kbd></div>
+      <div class="shortcut-row"><span data-i18n="scComments">Comments</span><kbd>C</kbd></div>
+      <div class="shortcut-row"><span data-i18n="scOpen">Open original on TikTok</span><kbd>O</kbd></div>
+      <div class="shortcut-row"><span data-i18n="scSidebar">Toggle sidebar</span><kbd>B</kbd></div>
+    </div>
+  </dialog>
+
+  <!-- Native Modal Dialog: Install & Updates (yt-dlp, Node.js, App) -->
+  <dialog id="updatesDialog" class="modal modal-sm" closedby="any" aria-labelledby="updatesDialogTitle">
+    <div class="modal-header">
+      <h1 id="updatesDialogTitle" data-i18n="updatesDialogTitle">Install &amp; Updates</h1>
+      <form method="dialog">
+        <button type="submit" value="close" class="icon-btn" data-i18n-aria="close" aria-label="Close" autofocus>✕</button>
+      </form>
+    </div>
+    <div class="modal-body updates-list">
+      <div class="update-item">
+        <div class="update-item-info">
+          <span class="update-item-title">yt-dlp</span>
+          <span class="update-item-sub" id="ytDlpStatusText" data-i18n="checkingStatus">Checking…</span>
+        </div>
+        <button type="button" class="btn btn-secondary btn-sm" id="installUpdateYtDlpBtn" data-i18n="installUpdateYtDlpBtn">Install / Update</button>
+      </div>
+
+      <div class="update-item">
+        <div class="update-item-info">
+          <span class="update-item-title">Node.js</span>
+          <span class="update-item-sub" id="nodeStatusText" data-i18n="checkingStatus">Checking…</span>
+        </div>
+        <button type="button" class="btn btn-secondary btn-sm" id="installUpdateNodeBtn" data-i18n="installUpdateNodeBtn">Install / Update</button>
+      </div>
+
+      <div class="update-item">
+        <div class="update-item-info">
+          <span class="update-item-title">TikTok Scroller</span>
+          <span class="update-item-sub" id="appUpdateStatusText" data-i18n="checkingStatus">Checking…</span>
+        </div>
+        <div class="update-item-actions">
+          <button type="button" class="btn btn-primary btn-sm" id="checkAppUpdateBtn" data-i18n="checkUpdatesBtn">Check updates</button>
+          <button type="button" class="btn btn-primary btn-sm" id="applyAppUpdateBtn" data-i18n="updateAppBtn" hidden>Update app</button>
+        </div>
+      </div>
+
+      <div class="updates-footer">
+        <a class="github-link" href="https://github.com/Faustias/TikTok-Scroller" target="_blank" rel="noopener noreferrer">
+          GitHub: Faustias/TikTok-Scroller ↗
+        </a>
+      </div>
+    </div>
+  </dialog>
+
+  <!-- Native Modal Dialog: Comment Image Lightbox -->
+  <dialog id="imageLightboxDialog" class="lightbox-modal" closedby="any" aria-label="Image preview">
+    <form method="dialog" class="lightbox-close-form">
+      <button type="submit" value="close" class="icon-btn glass" data-i18n-aria="close" aria-label="Close" autofocus>✕</button>
+    </form>
+    <img id="lightboxImg" class="lightbox-img" alt="">
+  </dialog>
+
+  <!-- Toast Notification -->
+  <div class="toast" id="toast" role="status" aria-live="polite" hidden></div>
+
+  <script src="/app.js"></script>
+</body>
+</html>

@@ -1,0 +1,1627 @@
+'use strict';
+
+const http = require('node:http');
+const https = require('node:https');
+const fs = require('node:fs');
+const path = require('node:path');
+const { spawn } = require('node:child_process');
+const crypto = require('node:crypto');
+
+const PORT = Number(process.env.PORT) || 47832;
+const HOST = '127.0.0.1';
+const ROOT_DIR = __dirname;
+const PUBLIC_DIR = path.join(ROOT_DIR, 'public');
+const DATA_DIR = path.join(ROOT_DIR, 'data');
+const STORE_PATH = path.join(DATA_DIR, 'store.json');
+const GITHUB_REPO = 'Faustias/TikTok-Scroller';
+const GITHUB_URL = `https://github.com/${GITHUB_REPO}`;
+
+function getAppVersion() {
+  try {
+    const pkg = JSON.parse(fs.readFileSync(path.join(ROOT_DIR, 'package.json'), 'utf8'));
+    return String(pkg.version || '1.0.0').replace(/^v/i, '');
+  } catch {
+    return '1.0.0';
+  }
+}
+
+fs.mkdirSync(DATA_DIR, { recursive: true });
+
+// ---------------------------------------------------------------------------
+// Persistent Store (Atomic JSON)
+// ---------------------------------------------------------------------------
+let store = { collections: [] };
+
+function loadStore() {
+  try {
+    if (fs.existsSync(STORE_PATH)) {
+      const raw = fs.readFileSync(STORE_PATH, 'utf8');
+      const parsed = JSON.parse(raw);
+      if (parsed && Array.isArray(parsed.collections)) {
+        store = parsed;
+      }
+    }
+  } catch (err) {
+    console.error('[store] Failed to load store.json:', err.message);
+  }
+}
+
+let saveTimer = null;
+function scheduleSave() {
+  if (saveTimer) return;
+  saveTimer = setTimeout(() => {
+    saveTimer = null;
+    saveStoreNow();
+  }, 400);
+}
+
+function saveStoreNow() {
+  try {
+    const tmpPath = STORE_PATH + '.tmp';
+    fs.writeFileSync(tmpPath, JSON.stringify(store, null, 2), 'utf8');
+    fs.renameSync(tmpPath, STORE_PATH);
+  } catch (err) {
+    console.error('[store] Failed to save store.json:', err.message);
+  }
+}
+
+loadStore();
+
+// ---------------------------------------------------------------------------
+// In-Memory State: Active Collection Loads & Resolved Video Stream Cache
+// ---------------------------------------------------------------------------
+// jobId -> { collectionId, proc, status, count, error, clients: Set<res> }
+const activeJobs = new Map();
+
+// videoKey (videoId + '::' + cookiesBrowser) -> { url, headers, meta, expiresAt }
+const streamCache = new Map();
+const resolvingPromises = new Map();
+const STREAM_TTL_MS = 25 * 60 * 1000; // 25 minutes
+const VALID_BROWSERS = new Set(['none', 'chrome', 'edge', 'firefox', 'brave', 'opera', 'vivaldi']);
+
+function sanitizeBrowser(browser) {
+  const b = String(browser || 'none').toLowerCase().trim();
+  return VALID_BROWSERS.has(b) ? b : 'none';
+}
+
+function buildCookieArgs(cookiesBrowser, cookiesFile) {
+  const args = [];
+  if (cookiesFile && typeof cookiesFile === 'string' && fs.existsSync(cookiesFile)) {
+    args.push('--cookies', cookiesFile);
+  } else {
+    const b = sanitizeBrowser(cookiesBrowser);
+    if (b !== 'none') {
+      args.push('--cookies-from-browser', b);
+    }
+  }
+  return args;
+}
+
+function extractHandle(entry, url) {
+  const candidates = [entry.uploader, entry.creator, entry.channel, entry.uploader_id, entry.channel_id];
+  for (const c of candidates) {
+    if (c && !/^\d+$/.test(String(c).trim())) {
+      return String(c).trim().replace(/^@/, '');
+    }
+  }
+  const m = String(url || '').match(/\/@([^/?#]+)/);
+  if (m) return decodeURIComponent(m[1]);
+  return String(entry.uploader_id || '').trim().replace(/^@/, '');
+}
+
+function normalizeVideoEntry(entry) {
+  if (!entry || typeof entry !== 'object') return null;
+  const id = String(entry.id || entry.display_id || '').trim();
+  const rawUrl = entry.webpage_url || entry.url || '';
+  const handle = extractHandle(entry, rawUrl);
+  let url = rawUrl;
+  if (!url || !/^https?:\/\//i.test(url)) {
+    if (id) {
+      url = `https://www.tiktok.com/@${handle || 'user'}/video/${id}`;
+    } else {
+      return null;
+    }
+  }
+
+  let thumb = entry.thumbnail || '';
+  if (!thumb && Array.isArray(entry.thumbnails) && entry.thumbnails.length > 0) {
+    thumb = entry.thumbnails[entry.thumbnails.length - 1]?.url || entry.thumbnails[0]?.url || '';
+  }
+
+  return {
+    id: id || crypto.createHash('sha1').update(url).digest('hex').slice(0, 16),
+    url,
+    title: String(entry.title || entry.description || '').trim(),
+    description: String(entry.description || entry.title || '').trim(),
+    author: handle,
+    authorName: String(entry.creator || entry.uploader || handle || '').trim(),
+    duration: Number.isFinite(entry.duration) ? Math.round(entry.duration) : null,
+    thumbnail: thumb,
+    viewCount: Number.isFinite(entry.view_count) ? entry.view_count : null,
+    likeCount: Number.isFinite(entry.like_count) ? entry.like_count : null,
+    timestamp: Number.isFinite(entry.timestamp) ? entry.timestamp : null,
+  };
+}
+
+function formatYtDlpError(stderrLines, code) {
+  const cleaned = stderrLines
+    .filter((l) => !/^Deprecated Feature:/i.test(l) && !/^WARNING:/i.test(l));
+  const joined = cleaned.slice(-3).join(' | ');
+  if (/Could not copy .* cookie database|Failed to decrypt with DPAPI/i.test(joined)) {
+    return 'Браузер (Chrome/Edge) блокирует чтение cookies на Windows. Если коллекция публичная — выберите «Без cookies». Если приватная — выберите Firefox или загрузите файл cookies.txt.';
+  }
+  return joined || `yt-dlp завершился с кодом ${code}. Проверьте ссылку или настройки Cookies.`;
+}
+
+function extractCollectionTitle(url, fallback) {
+  if (fallback && fallback.trim()) return fallback.trim();
+  try {
+    const u = new URL(url);
+    const match = u.pathname.match(/\/collection\/([^/?#]+)/i);
+    if (match) {
+      const decoded = decodeURIComponent(match[1]);
+      return decoded.replace(/-\d{10,}$/, '').replace(/[-_]+/g, ' ').trim() || decoded;
+    }
+    const userMatch = u.pathname.match(/\/@([^/?#]+)/i);
+    if (userMatch) return `@${decodeURIComponent(userMatch[1])}`;
+  } catch {
+    // ignore
+  }
+  return 'Коллекция TikTok';
+}
+
+// ---------------------------------------------------------------------------
+// yt-dlp Collection Loader (Streaming line-by-line JSON)
+// ---------------------------------------------------------------------------
+function startCollectionLoad(collection, { replace = false } = {}) {
+  // Stop any existing job for this collection
+  for (const [jid, job] of activeJobs.entries()) {
+    if (job.collectionId === collection.id && job.status === 'loading') {
+      try { job.proc?.kill(); } catch {}
+      activeJobs.delete(jid);
+    }
+  }
+
+  const jobId = crypto.randomUUID();
+  const job = {
+    id: jobId,
+    collectionId: collection.id,
+    proc: null,
+    status: 'loading',
+    added: 0,
+    totalFound: 0,
+    error: null,
+    stderrLines: [],
+    clients: new Set(),
+  };
+  activeJobs.set(jobId, job);
+
+  const broadcast = (event, payload) => {
+    const data = `event: ${event}\ndata: ${JSON.stringify(payload)}\n\n`;
+    for (const res of job.clients) {
+      try { res.write(data); } catch {}
+    }
+  };
+
+  if (replace) {
+    collection.videos = [];
+    collection.lastIndex = 0;
+  }
+
+  const existingIds = new Set(collection.videos.map((v) => v.id));
+
+  // Support manual multi-line URL paste directly without calling yt-dlp flat-playlist
+  if (collection.isManualList) {
+    job.status = 'done';
+    broadcast('done', {
+      collectionId: collection.id,
+      total: collection.videos.length,
+      added: collection.videos.length,
+    });
+    return job;
+  }
+
+  const args = [
+    '--flat-playlist',
+    '--dump-json',
+    '--no-warnings',
+    '--ignore-errors',
+    '--socket-timeout', '25',
+    '--retries', '3',
+    '--encoding', 'utf-8',
+    ...buildCookieArgs(collection.cookiesBrowser, collection.cookiesFile),
+    collection.url,
+  ];
+
+  const proc = spawn('yt-dlp', args, {
+    windowsHide: true,
+    env: { ...process.env, PYTHONIOENCODING: 'utf-8' },
+  });
+  job.proc = proc;
+
+  let stdoutBuf = '';
+  proc.stdout.setEncoding('utf8');
+  proc.stdout.on('data', (chunk) => {
+    stdoutBuf += chunk;
+    let nlIdx;
+    while ((nlIdx = stdoutBuf.indexOf('\n')) !== -1) {
+      const line = stdoutBuf.slice(0, nlIdx).trim();
+      stdoutBuf = stdoutBuf.slice(nlIdx + 1);
+      if (!line) continue;
+
+      try {
+        const parsed = JSON.parse(line);
+        if (parsed.playlist_title && (!collection.title || collection.title === 'Коллекция TikTok')) {
+          collection.title = String(parsed.playlist_title).trim();
+        }
+        const video = normalizeVideoEntry(parsed);
+        if (!video) continue;
+        job.totalFound += 1;
+
+        if (!existingIds.has(video.id)) {
+          existingIds.add(video.id);
+          collection.videos.push(video);
+          collection.updatedAt = Date.now();
+          job.added += 1;
+          scheduleSave();
+          broadcast('item', {
+            collectionId: collection.id,
+            title: collection.title,
+            video,
+            index: collection.videos.length - 1,
+            total: collection.videos.length,
+          });
+        } else {
+          broadcast('progress', {
+            collectionId: collection.id,
+            total: collection.videos.length,
+            scanned: job.totalFound,
+          });
+        }
+      } catch {
+        // Non-JSON stdout line, ignore
+      }
+    }
+  });
+
+  proc.stderr.setEncoding('utf8');
+  proc.stderr.on('data', (chunk) => {
+    const lines = chunk.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+    for (const l of lines) {
+      job.stderrLines.push(l);
+      if (job.stderrLines.length > 20) job.stderrLines.shift();
+    }
+  });
+
+  proc.on('error', (err) => {
+    job.status = 'error';
+    job.error = err.code === 'ENOENT'
+      ? 'Не найден yt-dlp в системе (PATH). Установите yt-dlp и перезапустите программу.'
+      : err.message;
+    broadcast('error', { message: job.error });
+  });
+
+  proc.on('close', (code) => {
+    saveStoreNow();
+    if (job.status === 'cancelled') {
+      broadcast('done', {
+        collectionId: collection.id,
+        total: collection.videos.length,
+        added: job.added,
+        cancelled: true,
+      });
+      return;
+    }
+
+    if (collection.videos.length === 0 && code !== 0) {
+      job.status = 'error';
+      job.error = formatYtDlpError(job.stderrLines, code);
+      broadcast('error', { message: job.error });
+    } else {
+      job.status = 'done';
+      broadcast('done', {
+        collectionId: collection.id,
+        title: collection.title,
+        total: collection.videos.length,
+        added: job.added,
+        warning: code !== 0 && job.stderrLines.length > 0 ? job.stderrLines[job.stderrLines.length - 1] : null,
+      });
+    }
+  });
+
+  return job;
+}
+
+// ---------------------------------------------------------------------------
+// yt-dlp Single Video Resolver (with Cache + Deduplicated In-Flight Promises)
+// ---------------------------------------------------------------------------
+const COOKIE_ATTRS = new Set(['domain', 'path', 'expires', 'max-age', 'samesite', 'priority', 'secure', 'httponly', 'partitioned']);
+
+function buildCookieHeaderFromYtDlp(rawCookies, existingCookie) {
+  const pairs = [];
+  if (existingCookie && typeof existingCookie === 'string') {
+    pairs.push(existingCookie.trim());
+  }
+  if (rawCookies && typeof rawCookies === 'string') {
+    for (const part of rawCookies.split(';')) {
+      const trimmed = part.trim();
+      if (!trimmed) continue;
+      const eq = trimmed.indexOf('=');
+      if (eq === -1) continue;
+      const name = trimmed.slice(0, eq).trim();
+      if (!name || COOKIE_ATTRS.has(name.toLowerCase())) continue;
+      // Strip surrounding quotes (e.g. tt_chain_token="...") which TikTok CDN rejects with 403
+      const val = trimmed.slice(eq + 1).trim().replace(/^"|"$/g, '');
+      pairs.push(`${name}=${val}`);
+    }
+  }
+  return pairs.join('; ');
+}
+
+async function resolvePhotoPost(video) {
+  const apiUrl = `https://www.tikwm.com/api/?url=${encodeURIComponent(video.url)}`;
+  const res = await fetchJsonUrl(apiUrl);
+  const data = res && res.data;
+  const images = Array.isArray(data?.images) ? data.images.filter((u) => typeof u === 'string' && /^https?:\/\//i.test(u)) : [];
+  if (!data || images.length === 0) {
+    throw new Error('Photo slideshow images not found');
+  }
+  const audioUrl = (typeof data.music === 'string' && /^https?:\/\//i.test(data.music))
+    ? data.music
+    : ((typeof data.music_info?.play === 'string' && /^https?:\/\//i.test(data.music_info.play)) ? data.music_info.play : '');
+
+  const author = String(data.author?.unique_id || video.author || '').replace(/^@/, '');
+  return {
+    type: 'photo',
+    images,
+    audioUrl,
+    url: audioUrl,
+    headers: {
+      'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
+      'Referer': 'https://www.tiktok.com/',
+    },
+    meta: {
+      id: video.id,
+      title: data.title || video.title || '',
+      description: data.title || video.description || '',
+      author,
+      authorName: data.author?.nickname || author || video.authorName || '',
+      duration: Number.isFinite(data.music_info?.duration) ? Math.round(data.music_info.duration) : null,
+      thumbnail: data.cover || images[0] || video.thumbnail || '',
+      viewCount: Number.isFinite(data.play_count) ? data.play_count : video.viewCount,
+      likeCount: Number.isFinite(data.digg_count) ? data.digg_count : video.likeCount,
+      commentCount: Number.isFinite(data.comment_count) ? data.comment_count : null,
+      width: null,
+      height: null,
+      isPhoto: true,
+      photoCount: images.length,
+    },
+    expiresAt: Date.now() + STREAM_TTL_MS,
+  };
+}
+
+function resolveVideoStream(video, cookiesBrowser = 'none', cookiesFile = null) {
+  const b = sanitizeBrowser(cookiesBrowser);
+  const cacheKey = `${video.id}::${b}`;
+  const cached = streamCache.get(cacheKey);
+  if (cached && cached.expiresAt > Date.now()) {
+    return Promise.resolve(cached);
+  }
+
+  if (resolvingPromises.has(cacheKey)) {
+    return resolvingPromises.get(cacheKey);
+  }
+
+  if (/\/photo\/\d+/i.test(video.url)) {
+    const p = resolvePhotoPost(video).then((photoResult) => {
+      if (streamCache.size > 150) {
+        const oldestKey = streamCache.keys().next().value;
+        if (oldestKey) streamCache.delete(oldestKey);
+      }
+      streamCache.set(cacheKey, photoResult);
+      resolvingPromises.delete(cacheKey);
+      return photoResult;
+    }).catch((err) => {
+      resolvingPromises.delete(cacheKey);
+      throw err;
+    });
+    resolvingPromises.set(cacheKey, p);
+    return p;
+  }
+
+  const promise = new Promise((resolve, reject) => {
+    const args = [
+      '--dump-single-json',
+      '--no-warnings',
+      '--no-playlist',
+      '--socket-timeout', '20',
+      '--encoding', 'utf-8',
+      '-f', 'best[ext=mp4][vcodec^=h264][acodec!=none][format_id!=download]/best[ext=mp4][vcodec^=avc][acodec!=none][format_id!=download]/best[ext=mp4][vcodec^=h264][acodec!=none]/best[ext=mp4][vcodec!=none][acodec!=none]/best',
+      ...buildCookieArgs(b, cookiesFile),
+      video.url,
+    ];
+
+    const proc = spawn('yt-dlp', args, {
+      windowsHide: true,
+      env: { ...process.env, PYTHONIOENCODING: 'utf-8' },
+    });
+
+    let stdout = '';
+    let stderr = '';
+    proc.stdout.setEncoding('utf8');
+    proc.stderr.setEncoding('utf8');
+    proc.stdout.on('data', (d) => { stdout += d; });
+    proc.stderr.on('data', (d) => { stderr += d; });
+
+    proc.on('error', (err) => {
+      resolvingPromises.delete(cacheKey);
+      reject(err);
+    });
+
+    proc.on('close', async (code) => {
+      if (code !== 0 || !stdout.trim()) {
+        const lines = stderr.trim().split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+        const joined = lines.join(' ');
+        // If yt-dlp reports no video formats (TikTok Photo Mode / Slideshow), fall back to photo resolver
+        if (/No video formats found|photo/i.test(joined) || /\/photo\//i.test(video.url)) {
+          try {
+            const photoResult = await resolvePhotoPost(video);
+            if (streamCache.size > 150) {
+              const oldestKey = streamCache.keys().next().value;
+              if (oldestKey) streamCache.delete(oldestKey);
+            }
+            streamCache.set(cacheKey, photoResult);
+            resolvingPromises.delete(cacheKey);
+            return resolve(photoResult);
+          } catch {
+            // Fall through to original error
+          }
+        }
+        resolvingPromises.delete(cacheKey);
+        return reject(new Error(formatYtDlpError(lines, code)));
+      }
+      resolvingPromises.delete(cacheKey);
+
+      try {
+        const info = JSON.parse(stdout);
+        let directUrl = info.url || '';
+        let headers = info.http_headers || {};
+        let pickedVcodec = info.vcodec;
+
+        // If yt-dlp returned requested_formats (e.g. separate video/audio), pick best browser-compatible H.264 mp4
+        if (!directUrl && Array.isArray(info.formats)) {
+          const isH264 = (f) => /^(h264|avc)/i.test(String(f.vcodec || ''));
+          const h264Mp4 = info.formats
+            .filter((f) => f.url && f.ext === 'mp4' && isH264(f) && f.acodec !== 'none' && !String(f.format_id || '').includes('download'))
+            .sort((a, bFmt) => (bFmt.tbr || bFmt.height || 0) - (a.tbr || a.height || 0))[0];
+          const mp4 = h264Mp4 || info.formats
+            .filter((f) => f.url && f.ext === 'mp4' && f.vcodec !== 'none' && f.acodec !== 'none')
+            .sort((a, bFmt) => (bFmt.height || 0) - (a.height || 0))[0];
+          const fallback = info.formats.find((f) => f.url && f.vcodec !== 'none') || info.formats[0];
+          const picked = mp4 || fallback;
+          if (picked) {
+            directUrl = picked.url;
+            headers = picked.http_headers || headers;
+            pickedVcodec = picked.vcodec;
+          }
+        }
+
+        // Photo Mode posts with background music: yt-dlp returns an audio-only (vcodec === 'none') mp3!
+        // Fetch the slideshow images via resolvePhotoPost and keep yt-dlp's working audio stream + headers.
+        const isAudioOnly = pickedVcodec === 'none' || info.ext === 'mp3' || info.format_id === 'audio';
+        if (isAudioOnly) {
+          try {
+            const photoResult = await resolvePhotoPost(video);
+            const cookieHeader = buildCookieHeaderFromYtDlp(info.cookies, headers['Cookie']);
+            if (directUrl && !photoResult.audioUrl) {
+              photoResult.audioUrl = directUrl;
+              photoResult.url = directUrl;
+              photoResult.headers = {
+                'User-Agent': headers['User-Agent'] || photoResult.headers['User-Agent'],
+                'Referer': headers['Referer'] || 'https://www.tiktok.com/',
+                ...(headers['Accept-Language'] ? { 'Accept-Language': headers['Accept-Language'] } : {}),
+                ...(cookieHeader ? { 'Cookie': cookieHeader } : {}),
+              };
+            }
+            if (streamCache.size > 150) {
+              const oldestKey = streamCache.keys().next().value;
+              if (oldestKey) streamCache.delete(oldestKey);
+            }
+            streamCache.set(cacheKey, photoResult);
+            return resolve(photoResult);
+          } catch {
+            // If photo post lookup fails, fall through
+          }
+        }
+
+        if (!directUrl) {
+          return reject(new Error('Прямой видеопоток не найден (возможно, это фото-слайдшоу или удалённое видео).'));
+        }
+
+        const cookieHeader = buildCookieHeaderFromYtDlp(info.cookies, headers['Cookie']);
+
+        const result = {
+          url: directUrl,
+          headers: {
+            'User-Agent': headers['User-Agent'] || 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
+            'Referer': headers['Referer'] || 'https://www.tiktok.com/',
+            ...(headers['Accept-Language'] ? { 'Accept-Language': headers['Accept-Language'] } : {}),
+            ...(cookieHeader ? { 'Cookie': cookieHeader } : {}),
+          },
+          meta: {
+            id: video.id,
+            title: info.title || video.title || '',
+            description: info.description || info.title || video.description || '',
+            author: extractHandle(info, video.url) || video.author || '',
+            authorName: info.creator || info.uploader || video.authorName || '',
+            duration: Number.isFinite(info.duration) ? Math.round(info.duration) : video.duration,
+            thumbnail: info.thumbnail || video.thumbnail || '',
+            viewCount: Number.isFinite(info.view_count) ? info.view_count : video.viewCount,
+            likeCount: Number.isFinite(info.like_count) ? info.like_count : video.likeCount,
+            commentCount: Number.isFinite(info.comment_count) ? info.comment_count : null,
+            width: info.width || null,
+            height: info.height || null,
+          },
+          expiresAt: Date.now() + STREAM_TTL_MS,
+        };
+
+        // Keep cache bounded to 150 entries max
+        if (streamCache.size > 150) {
+          const oldestKey = streamCache.keys().next().value;
+          if (oldestKey) streamCache.delete(oldestKey);
+        }
+        streamCache.set(cacheKey, result);
+        resolve(result);
+      } catch (parseErr) {
+        reject(new Error('Ошибка разбора ответа yt-dlp: ' + parseErr.message));
+      }
+    });
+  });
+
+  resolvingPromises.set(cacheKey, promise);
+  return promise;
+}
+
+function prefetchNeighbors(collection, index) {
+  const targets = [index + 1, index + 2];
+  for (const idx of targets) {
+    if (idx >= 0 && idx < collection.videos.length) {
+      const v = collection.videos[idx];
+      const key = `${v.id}::${sanitizeBrowser(collection.cookiesBrowser)}`;
+      if (!streamCache.has(key) && !resolvingPromises.has(key) && resolvingPromises.size < 3) {
+        resolveVideoStream(v, collection.cookiesBrowser, collection.cookiesFile).catch(() => {});
+      }
+    }
+  }
+}
+
+// ---------------------------------------------------------------------------
+// HTTP Range Proxy for Video Streams & Thumbnails
+// ---------------------------------------------------------------------------
+function proxyUrl(targetUrl, customHeaders, req, res, redirectsLeft = 5) {
+  let parsedUrl;
+  try {
+    parsedUrl = new URL(targetUrl);
+  } catch {
+    res.writeHead(400);
+    res.end('Invalid URL');
+    return;
+  }
+
+  const client = parsedUrl.protocol === 'https:' ? https : http;
+  const headers = {
+    ...customHeaders,
+  };
+  if (req.headers.range) {
+    headers['Range'] = req.headers.range;
+  }
+
+  const upstreamReq = client.request(parsedUrl, { method: 'GET', headers }, (upstreamRes) => {
+    const status = upstreamRes.statusCode || 502;
+    if ([301, 302, 303, 307, 308].includes(status) && upstreamRes.headers.location && redirectsLeft > 0) {
+      upstreamRes.resume();
+      const nextUrl = new URL(upstreamRes.headers.location, parsedUrl).toString();
+      proxyUrl(nextUrl, customHeaders, req, res, redirectsLeft - 1);
+      return;
+    }
+
+    const outHeaders = {};
+    const passHeaders = ['content-type', 'content-length', 'content-range', 'accept-ranges', 'cache-control'];
+    for (const h of passHeaders) {
+      if (upstreamRes.headers[h]) {
+        outHeaders[h] = upstreamRes.headers[h];
+      }
+    }
+    if (!outHeaders['accept-ranges']) {
+      outHeaders['accept-ranges'] = 'bytes';
+    }
+
+    res.writeHead(status, outHeaders);
+    upstreamRes.pipe(res);
+  });
+
+  upstreamReq.on('error', (err) => {
+    if (!res.headersSent) {
+      res.writeHead(502, { 'Content-Type': 'text/plain; charset=utf-8' });
+      res.end('Stream proxy error: ' + err.message);
+    } else {
+      res.destroy();
+    }
+  });
+
+  req.on('close', () => {
+    upstreamReq.destroy();
+  });
+
+  upstreamReq.end();
+}
+
+// ---------------------------------------------------------------------------
+// HTTP Helpers
+// ---------------------------------------------------------------------------
+const MIME_TYPES = {
+  '.html': 'text/html; charset=utf-8',
+  '.css': 'text/css; charset=utf-8',
+  '.js': 'application/javascript; charset=utf-8',
+  '.json': 'application/json; charset=utf-8',
+  '.svg': 'image/svg+xml',
+  '.png': 'image/png',
+  '.ico': 'image/x-icon',
+};
+
+function sendJson(res, status, data) {
+  const body = JSON.stringify(data);
+  res.writeHead(status, {
+    'Content-Type': 'application/json; charset=utf-8',
+    'Cache-Control': 'no-store',
+  });
+  res.end(body);
+}
+
+function readJsonBody(req, maxBytes = 25 * 1024 * 1024) {
+  return new Promise((resolve, reject) => {
+    let body = '';
+    req.setEncoding('utf8');
+    req.on('data', (chunk) => {
+      body += chunk;
+      if (body.length > maxBytes) {
+        reject(new Error('Body too large'));
+        req.destroy();
+      }
+    });
+    req.on('end', () => {
+      if (!body.trim()) return resolve({});
+      try {
+        resolve(JSON.parse(body));
+      } catch {
+        reject(new Error('Invalid JSON'));
+      }
+    });
+    req.on('error', reject);
+  });
+}
+
+function serveStatic(req, res, pathname) {
+  const safePath = pathname === '/' ? '/index.html' : pathname;
+  const fullPath = path.normalize(path.join(PUBLIC_DIR, safePath));
+  if (!fullPath.startsWith(PUBLIC_DIR)) {
+    res.writeHead(403);
+    res.end('Forbidden');
+    return;
+  }
+  fs.readFile(fullPath, (err, content) => {
+    if (err) {
+      res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
+      res.end('Not found');
+      return;
+    }
+    const ext = path.extname(fullPath).toLowerCase();
+    res.writeHead(200, { 'Content-Type': MIME_TYPES[ext] || 'application/octet-stream' });
+    res.end(content);
+  });
+}
+
+// ---------------------------------------------------------------------------
+// Tools & App Update Helpers (yt-dlp, Node.js, GitHub Releases/Repo)
+// ---------------------------------------------------------------------------
+function runCmd(cmd, args, opts = {}) {
+  return new Promise((resolve) => {
+    const proc = spawn(cmd, args, {
+      windowsHide: true,
+      cwd: opts.cwd || ROOT_DIR,
+      env: { ...process.env, PYTHONIOENCODING: 'utf-8' },
+    });
+    let stdout = '';
+    let stderr = '';
+    proc.stdout.setEncoding('utf8');
+    proc.stderr.setEncoding('utf8');
+    proc.stdout.on('data', (d) => { stdout += d; });
+    proc.stderr.on('data', (d) => { stderr += d; });
+    proc.on('error', (err) => resolve({ code: 1, stdout, stderr: err.message }));
+    proc.on('close', (code) => resolve({ code: code ?? 1, stdout, stderr }));
+  });
+}
+
+function compareSemver(a, b) {
+  const pa = String(a || '0').replace(/^v/i, '').split('.').map((n) => parseInt(n, 10) || 0);
+  const pb = String(b || '0').replace(/^v/i, '').split('.').map((n) => parseInt(n, 10) || 0);
+  const len = Math.max(pa.length, pb.length);
+  for (let i = 0; i < len; i++) {
+    const diff = (pa[i] || 0) - (pb[i] || 0);
+    if (diff !== 0) return diff;
+  }
+  return 0;
+}
+
+function fetchJsonUrl(targetUrl, redirectsLeft = 4) {
+  return new Promise((resolve, reject) => {
+    const parsed = new URL(targetUrl);
+    const client = parsed.protocol === 'https:' ? https : http;
+    const req = client.request(parsed, {
+      method: 'GET',
+      headers: {
+        'User-Agent': 'TikTok-Scroller-Updater',
+        'Accept': 'application/vnd.github+json, application/json',
+      },
+    }, (res) => {
+      if ([301, 302, 303, 307, 308].includes(res.statusCode) && res.headers.location && redirectsLeft > 0) {
+        res.resume();
+        return resolve(fetchJsonUrl(new URL(res.headers.location, parsed).toString(), redirectsLeft - 1));
+      }
+      let data = '';
+      res.setEncoding('utf8');
+      res.on('data', (c) => { data += c; });
+      res.on('end', () => {
+        if (res.statusCode >= 400) {
+          return reject(new Error(`HTTP ${res.statusCode}`));
+        }
+        try {
+          resolve(JSON.parse(data));
+        } catch (err) {
+          reject(err);
+        }
+      });
+    });
+    req.setTimeout(10000, () => {
+      req.destroy(new Error('Request timed out'));
+    });
+    req.on('error', reject);
+    req.end();
+  });
+}
+
+async function getToolsStatus() {
+  const verRes = await runCmd('yt-dlp', ['--version']);
+  const ytdlpVersion = verRes.code === 0 ? (verRes.stdout || '').trim().split(/\r?\n/)[0] : null;
+  return {
+    appVersion: getAppVersion(),
+    nodeVersion: process.version,
+    ytdlpVersion,
+    repoUrl: GITHUB_URL,
+  };
+}
+
+async function installOrUpdateYtDlp() {
+  const check = await runCmd('yt-dlp', ['--version']);
+  let res;
+  if (check.code !== 0) {
+    res = await runCmd('winget', [
+      'install', '--id', 'yt-dlp.yt-dlp', '-e',
+      '--accept-package-agreements', '--accept-source-agreements',
+    ]);
+  } else {
+    res = await runCmd('yt-dlp', ['-U']);
+    const combined = `${res.stdout}\n${res.stderr}`;
+    if (res.code !== 0 || /installed yt-dlp with pip|package manager/i.test(combined)) {
+      const pipRes = await runCmd('python', ['-m', 'pip', 'install', '-U', 'yt-dlp']);
+      if (pipRes.code === 0) res = pipRes;
+    }
+  }
+  const verRes = await runCmd('yt-dlp', ['--version']);
+  const version = verRes.code === 0 ? (verRes.stdout || '').trim().split(/\r?\n/)[0] : '';
+  streamCache.clear();
+  return {
+    ok: res.code === 0 || Boolean(version),
+    version,
+    output: (res.stdout || res.stderr || '').trim().split(/\r?\n/).slice(-3).join(' | '),
+  };
+}
+
+async function installOrUpdateNodeJs() {
+  let res = await runCmd('winget', [
+    'upgrade', '--id', 'OpenJS.NodeJS.LTS', '-e',
+    '--accept-package-agreements', '--accept-source-agreements',
+  ]);
+  const combined = `${res.stdout}\n${res.stderr}`;
+  if (res.code !== 0 && !/no installed package found|no applicable update|no newer package/i.test(combined)) {
+    res = await runCmd('winget', [
+      'install', '--id', 'OpenJS.NodeJS.LTS', '-e',
+      '--accept-package-agreements', '--accept-source-agreements',
+    ]);
+  }
+  const alreadyLatest = /no applicable update|no newer package|already installed/i.test(`${res.stdout}\n${res.stderr}`);
+  return {
+    ok: res.code === 0 || alreadyLatest,
+    alreadyLatest,
+    version: process.version,
+    downloadUrl: 'https://nodejs.org/',
+    output: (res.stdout || res.stderr || '').trim().split(/\r?\n/).slice(-3).join(' | '),
+  };
+}
+
+async function checkAppUpdate() {
+  const currentVersion = getAppVersion();
+  let latestVersion = null;
+  let releaseUrl = GITHUB_URL;
+  let source = 'github';
+
+  try {
+    const rel = await fetchJsonUrl(`https://api.github.com/repos/${GITHUB_REPO}/releases/latest`);
+    if (rel && rel.tag_name) {
+      latestVersion = String(rel.tag_name).replace(/^v/i, '');
+      releaseUrl = rel.html_url || `${GITHUB_URL}/releases/latest`;
+      source = 'release';
+    }
+  } catch {
+    // No GitHub Releases published yet; fall back to package.json on main/master
+  }
+
+  if (!latestVersion) {
+    for (const branch of ['main', 'master']) {
+      try {
+        const pkg = await fetchJsonUrl(`https://raw.githubusercontent.com/${GITHUB_REPO}/${branch}/package.json`);
+        if (pkg && pkg.version) {
+          latestVersion = String(pkg.version).replace(/^v/i, '');
+          releaseUrl = GITHUB_URL;
+          source = branch;
+          break;
+        }
+      } catch {
+        // try next branch
+      }
+    }
+  }
+
+  if (!latestVersion) {
+    return {
+      ok: true,
+      currentVersion,
+      latestVersion: currentVersion,
+      updateAvailable: false,
+      notPublishedYet: true,
+      releaseUrl: GITHUB_URL,
+      repoUrl: GITHUB_URL,
+    };
+  }
+
+  return {
+    ok: true,
+    currentVersion,
+    latestVersion,
+    updateAvailable: compareSemver(latestVersion, currentVersion) > 0,
+    source,
+    releaseUrl,
+    repoUrl: GITHUB_URL,
+  };
+}
+
+async function performAppUpdate() {
+  // Prefer git pull if cloned via git
+  if (fs.existsSync(path.join(ROOT_DIR, '.git'))) {
+    const res = await runCmd('git', ['pull', '--ff-only']);
+    if (res.code === 0) {
+      return {
+        ok: true,
+        restartRequired: true,
+        newVersion: getAppVersion(),
+        output: (res.stdout || res.stderr || 'Updated via git pull').trim(),
+      };
+    }
+  }
+
+  // Fallback: download main.zip from GitHub and overlay files without touching data/ or *.lnk
+  const psScript = `
+    $ErrorActionPreference = 'Stop'
+    $tmp = Join-Path ([System.IO.Path]::GetTempPath()) ('tt-scroller-upd-' + [System.Guid]::NewGuid().ToString('N'))
+    New-Item -ItemType Directory -Force -Path $tmp | Out-Null
+    $zip = Join-Path $tmp 'repo.zip'
+    try {
+      Invoke-WebRequest -UseBasicParsing -Uri 'https://github.com/${GITHUB_REPO}/archive/refs/heads/main.zip' -OutFile $zip
+    } catch {
+      Invoke-WebRequest -UseBasicParsing -Uri 'https://github.com/${GITHUB_REPO}/archive/refs/heads/master.zip' -OutFile $zip
+    }
+    Expand-Archive -Path $zip -DestinationPath $tmp -Force
+    $src = Get-ChildItem -Path $tmp -Directory | Select-Object -First 1
+    Get-ChildItem -Path $src.FullName -Force | Where-Object { $_.Name -ne 'data' -and $_.Extension -ne '.lnk' } | ForEach-Object {
+      Copy-Item -Path $_.FullName -Destination '${ROOT_DIR.replace(/'/g, "''")}' -Recurse -Force
+    }
+    Remove-Item -Path $tmp -Recurse -Force -ErrorAction SilentlyContinue
+    Write-Output 'Updated from GitHub archive'
+  `;
+  const res = await runCmd('powershell', ['-NoProfile', '-Command', psScript]);
+  return {
+    ok: res.code === 0,
+    restartRequired: res.code === 0,
+    newVersion: getAppVersion(),
+    output: (res.stdout || res.stderr || '').trim().split(/\r?\n/).slice(-3).join(' | '),
+  };
+}
+
+function setCorsForImport(req, res) {
+  const origin = req.headers.origin || '';
+  if (origin === 'https://www.tiktok.com' || origin === 'https://tiktok.com' || origin === `http://${HOST}:${PORT}`) {
+    res.setHeader('Access-Control-Allow-Origin', origin);
+    res.setHeader('Access-Control-Allow-Methods', 'POST, OPTIONS');
+    res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
+    res.setHeader('Access-Control-Allow-Private-Network', 'true');
+  }
+}
+
+function normalizeImportedVideo(item, fallbackIdx) {
+  if (!item) return null;
+  if (typeof item === 'string') {
+    const line = item.trim();
+    if (!/^https?:\/\//i.test(line)) return null;
+    const idMatch = line.match(/\/(?:video|photo)\/(\d+)/);
+    const authorMatch = line.match(/\/@([^/?#]+)/);
+    const id = idMatch ? idMatch[1] : crypto.createHash('sha1').update(line).digest('hex').slice(0, 16);
+    const author = authorMatch ? decodeURIComponent(authorMatch[1]) : '';
+    const canonicalUrl = idMatch ? `https://www.tiktok.com/@${author || 'user'}/video/${id}` : line;
+    return {
+      id,
+      url: canonicalUrl,
+      title: `Video #${fallbackIdx + 1}`,
+      description: '',
+      author,
+      authorName: author,
+      duration: null,
+      thumbnail: '',
+      viewCount: null,
+      likeCount: null,
+      timestamp: null,
+    };
+  }
+
+  const rawUrl = String(item.url || item.link || item.Link || '').trim();
+  const idMatch = rawUrl.match(/\/(?:video|photo)\/(\d+)/);
+  const id = String(item.id || (idMatch ? idMatch[1] : '') || '').trim()
+    || (rawUrl ? crypto.createHash('sha1').update(rawUrl).digest('hex').slice(0, 16) : '');
+  if (!id) return null;
+
+  const authorMatch = rawUrl.match(/\/@([^/?#]+)/);
+  const author = String(item.author || (authorMatch ? decodeURIComponent(authorMatch[1]) : '')).replace(/^@/, '').trim();
+  const url = /^https?:\/\//i.test(rawUrl)
+    ? (idMatch && rawUrl.includes('tiktokv.com/share/video') ? `https://www.tiktok.com/@${author || 'user'}/video/${id}` : rawUrl)
+    : `https://www.tiktok.com/@${author || 'user'}/video/${id}`;
+
+  let ts = Number.isFinite(item.timestamp) ? item.timestamp : null;
+  if (ts == null && (item.date || item.Date)) {
+    const parsed = Date.parse(String(item.date || item.Date));
+    if (Number.isFinite(parsed)) ts = Math.floor(parsed / 1000);
+  }
+
+  return {
+    id,
+    url,
+    title: String(item.title || item.description || '').trim() || `Video #${fallbackIdx + 1}`,
+    description: String(item.description || item.title || '').trim(),
+    author,
+    authorName: String(item.authorName || author || '').trim(),
+    duration: Number.isFinite(item.duration) ? Math.round(item.duration) : null,
+    thumbnail: String(item.thumbnail || '').trim(),
+    viewCount: Number.isFinite(item.viewCount) ? item.viewCount : null,
+    likeCount: Number.isFinite(item.likeCount) ? item.likeCount : null,
+    timestamp: ts,
+  };
+}
+
+function pickBrowserSafeImageUrl(...urlLists) {
+  const all = [];
+  for (const list of urlLists) {
+    if (Array.isArray(list)) {
+      for (const u of list) {
+        if (typeof u === 'string' && /^https?:\/\//i.test(u)) all.push(u);
+      }
+    }
+  }
+  if (all.length === 0) return '';
+  // Prefer browser-universal formats (.jpeg/.jpg/.png/.webp/.gif) over TikTok's .image (often HEIC)
+  const safe = all.find((u) => /\.(jpe?g|png|webp|gif)(?:[?#]|$)/i.test(u));
+  return safe || all[0];
+}
+
+function extractCommentMedia(c) {
+  const images = [];
+  if (Array.isArray(c.image_list)) {
+    for (const img of c.image_list) {
+      const u = pickBrowserSafeImageUrl(
+        img?.medium_url?.url_list,
+        img?.crop_url?.url_list,
+        img?.origin_url?.url_list
+      );
+      if (u) {
+        images.push(`/api/thumb?url=${encodeURIComponent(u)}`);
+      }
+    }
+  } else if (Array.isArray(c.images)) {
+    for (const img of c.images) {
+      const u = typeof img === 'string'
+        ? img
+        : pickBrowserSafeImageUrl(
+            img?.medium_url?.url_list,
+            img?.crop_url?.url_list,
+            img?.origin_url?.url_list,
+            img?.url ? [img.url] : []
+          );
+      if (u && /^https?:\/\//i.test(u)) {
+        images.push(`/api/thumb?url=${encodeURIComponent(u)}`);
+      }
+    }
+  }
+
+  let sticker = '';
+  const stk = c.sticker;
+  if (stk && typeof stk === 'object') {
+    const sUrl = pickBrowserSafeImageUrl(
+      stk.animate_url?.url_list,
+      stk.static_url?.url_list,
+      stk.thumbnail_url?.url_list,
+      stk.url ? [stk.url] : []
+    );
+    if (sUrl) {
+      sticker = `/api/thumb?url=${encodeURIComponent(sUrl)}`;
+    }
+  } else if (typeof stk === 'string' && /^https?:\/\//i.test(stk)) {
+    sticker = `/api/thumb?url=${encodeURIComponent(stk)}`;
+  }
+
+  return { images, sticker };
+}
+
+async function fetchVideoComments(video, cursor = 0, count = 20) {
+  const safeCount = Math.min(50, Math.max(5, Number(count) || 20));
+  const safeCursor = Math.max(0, Number(cursor) || 0);
+
+  // 1. Primary: TikTok Web comments API
+  try {
+    if (/^\d+$/.test(String(video.id || ''))) {
+      const apiUrl = `https://www.tiktok.com/api/comment/list/?aid=1988&aweme_id=${encodeURIComponent(video.id)}&count=${safeCount}&cursor=${safeCursor}`;
+      const data = await fetchJsonUrl(apiUrl);
+      if (Array.isArray(data?.comments)) {
+        const comments = data.comments.map((c) => {
+          const u = c.user || {};
+          const rawAvatar = u.avatar_thumb?.url_list?.[0] || u.avatar_medium?.url_list?.[0] || '';
+          const media = extractCommentMedia(c);
+          return {
+            id: String(c.cid || ''),
+            text: String(c.text || ''),
+            author: String(u.unique_id || '').replace(/^@/, ''),
+            authorName: String(u.nickname || u.unique_id || 'User'),
+            avatar: rawAvatar ? `/api/thumb?url=${encodeURIComponent(rawAvatar)}` : '',
+            images: media.images,
+            sticker: media.sticker,
+            likes: Number(c.digg_count) || 0,
+            replyCount: Number(c.reply_comment_total) || 0,
+            createTime: Number(c.create_time) || null,
+            pinned: Boolean(c.author_pin),
+          };
+        });
+        return {
+          ok: true,
+          comments,
+          total: Number.isFinite(data.total) ? data.total : null,
+          hasMore: Boolean(data.has_more),
+          nextCursor: Number.isFinite(data.cursor) ? data.cursor : (safeCursor + comments.length),
+        };
+      }
+    }
+  } catch {
+    // Fall back to TikWM comments API
+  }
+
+  // 2. Fallback: TikWM comments API
+  const fallbackUrl = `https://www.tikwm.com/api/comment/list?url=${encodeURIComponent(video.url)}&count=${safeCount}&cursor=${safeCursor}`;
+  const res = await fetchJsonUrl(fallbackUrl);
+  const d = res?.data || {};
+  const list = Array.isArray(d.comments) ? d.comments : [];
+  const comments = list.map((c) => {
+    const u = c.user || {};
+    const rawAvatar = u.avatar || '';
+    const media = extractCommentMedia(c);
+    return {
+      id: String(c.id || ''),
+      text: String(c.text || ''),
+      author: String(u.unique_id || '').replace(/^@/, ''),
+      authorName: String(u.nickname || u.unique_id || 'User'),
+      avatar: rawAvatar ? `/api/thumb?url=${encodeURIComponent(rawAvatar)}` : '',
+      images: media.images,
+      sticker: media.sticker,
+      likes: Number(c.digg_count) || 0,
+      replyCount: Number(c.reply_total) || 0,
+      createTime: Number(c.create_time) || null,
+      pinned: false,
+    };
+  });
+  return {
+    ok: true,
+    comments,
+    total: Number.isFinite(d.total) ? d.total : null,
+    hasMore: Boolean(d.hasMore),
+    nextCursor: Number.isFinite(d.cursor) ? d.cursor : (safeCursor + comments.length),
+  };
+}
+
+// ---------------------------------------------------------------------------
+// API Router
+// ---------------------------------------------------------------------------
+const server = http.createServer(async (req, res) => {
+  const urlObj = new URL(req.url, `http://${HOST}:${PORT}`);
+  const pathname = urlObj.pathname;
+
+  try {
+    // CORS preflight for TikTok browser capture script -> /api/import/videos
+    if (req.method === 'OPTIONS' && pathname === '/api/import/videos') {
+      setCorsForImport(req, res);
+      res.writeHead(204);
+      res.end();
+      return;
+    }
+
+    // Import videos from JSON/TXT export or browser capture (Saved, Reposts, Likes)
+    if (req.method === 'POST' && pathname === '/api/import/videos') {
+      setCorsForImport(req, res);
+      const body = await readJsonBody(req);
+      const title = String(body.title || 'Imported Videos').trim();
+      const sourceType = String(body.sourceType || 'import').trim();
+      const rawVideos = Array.isArray(body.videos) ? body.videos : [];
+      if (rawVideos.length === 0) {
+        return sendJson(res, 400, { error: 'No videos found to import.' });
+      }
+
+      const normalized = [];
+      const seen = new Set();
+      for (let i = 0; i < rawVideos.length; i++) {
+        const v = normalizeImportedVideo(rawVideos[i], i);
+        if (v && !seen.has(v.id)) {
+          seen.add(v.id);
+          normalized.push(v);
+        }
+      }
+      if (normalized.length === 0) {
+        return sendJson(res, 400, { error: 'No valid TikTok video URLs found.' });
+      }
+
+      // Merge into existing imported collection if merge=true and title matches
+      let col = body.merge
+        ? store.collections.find((c) => c.isManualList && c.title.toLowerCase() === title.toLowerCase())
+        : null;
+
+      let added = 0;
+      if (col) {
+        const existingIds = new Set(col.videos.map((v) => v.id));
+        for (const v of normalized) {
+          if (!existingIds.has(v.id)) {
+            existingIds.add(v.id);
+            col.videos.push(v);
+            added++;
+          }
+        }
+        col.updatedAt = Date.now();
+      } else {
+        col = {
+          id: 'col_' + crypto.randomBytes(6).toString('hex'),
+          url: `import://${sourceType}`,
+          title,
+          cookiesBrowser: 'none',
+          cookiesFile: null,
+          isManualList: true,
+          createdAt: Date.now(),
+          updatedAt: Date.now(),
+          lastIndex: 0,
+          videos: normalized,
+        };
+        added = normalized.length;
+        store.collections.unshift(col);
+      }
+
+      saveStoreNow();
+      return sendJson(res, 200, {
+        ok: true,
+        collection: col,
+        added,
+        total: col.videos.length,
+      });
+    }
+    // Health check
+    if (req.method === 'GET' && pathname === '/api/health') {
+      return sendJson(res, 200, { ok: true, collections: store.collections.length, version: getAppVersion() });
+    }
+
+    // Tools & app version status
+    if (req.method === 'GET' && pathname === '/api/tools/status') {
+      const status = await getToolsStatus();
+      return sendJson(res, 200, status);
+    }
+
+    // Install / update yt-dlp
+    if (req.method === 'POST' && (pathname === '/api/tools/ytdlp' || pathname === '/api/update-ytdlp')) {
+      const result = await installOrUpdateYtDlp();
+      return sendJson(res, result.ok ? 200 : 500, result);
+    }
+
+    // Install / update Node.js LTS
+    if (req.method === 'POST' && pathname === '/api/tools/nodejs') {
+      const result = await installOrUpdateNodeJs();
+      return sendJson(res, result.ok ? 200 : 500, result);
+    }
+
+    // Check GitHub for app updates
+    if (req.method === 'GET' && pathname === '/api/app/check-update') {
+      const result = await checkAppUpdate();
+      return sendJson(res, 200, result);
+    }
+
+    // Self-update app from GitHub (preserves data/)
+    if (req.method === 'POST' && pathname === '/api/app/update') {
+      const result = await performAppUpdate();
+      return sendJson(res, result.ok ? 200 : 500, result);
+    }
+
+    // List all saved collections (summary without full video arrays for fast startup)
+    if (req.method === 'GET' && pathname === '/api/collections') {
+      const list = store.collections.map((c) => {
+        const activeJob = Array.from(activeJobs.values()).find(
+          (j) => j.collectionId === c.id && j.status === 'loading'
+        );
+        return {
+          id: c.id,
+          url: c.url,
+          title: c.title,
+          cookiesBrowser: c.cookiesBrowser || 'none',
+          videoCount: c.videos.length,
+          lastIndex: c.lastIndex || 0,
+          createdAt: c.createdAt,
+          updatedAt: c.updatedAt,
+          loadingJobId: activeJob ? activeJob.id : null,
+        };
+      });
+      return sendJson(res, 200, { collections: list });
+    }
+
+    // Create or open a collection by URL (or multi-line list of video URLs)
+    if (req.method === 'POST' && pathname === '/api/collections') {
+      const body = await readJsonBody(req);
+      const rawInput = String(body.url || '').trim();
+      const cookiesBrowser = sanitizeBrowser(body.cookiesBrowser);
+      let cookiesFile = body.cookiesFile ? String(body.cookiesFile).trim() : null;
+      const cookiesText = typeof body.cookiesText === 'string' && body.cookiesText.trim() ? body.cookiesText : null;
+      const customTitle = body.title ? String(body.title).trim() : '';
+
+      if (cookiesText) {
+        const cookiePath = path.join(DATA_DIR, 'cookies.txt');
+        fs.writeFileSync(cookiePath, cookiesText, 'utf8');
+        cookiesFile = cookiePath;
+      }
+
+      if (!rawInput) {
+        return sendJson(res, 400, { error: 'Вставьте ссылку на коллекцию TikTok.' });
+      }
+
+      // Check if user pasted multiple TikTok video links (one per line)
+      const lines = rawInput.split(/\r?\n/).map((l) => l.trim()).filter((l) => /^https?:\/\//i.test(l));
+      if (lines.length > 1) {
+        const col = {
+          id: 'col_' + crypto.randomBytes(6).toString('hex'),
+          url: 'manual-list',
+          title: customTitle || `Список видео (${lines.length})`,
+          cookiesBrowser,
+          cookiesFile,
+          isManualList: true,
+          createdAt: Date.now(),
+          updatedAt: Date.now(),
+          lastIndex: 0,
+          videos: lines.map((line, i) => {
+            const match = line.match(/\/video\/(\d+)/);
+            const authorMatch = line.match(/\/@([^/?#]+)/);
+            return {
+              id: match ? match[1] : `manual_${Date.now()}_${i}`,
+              url: line,
+              title: `Видео #${i + 1}`,
+              description: '',
+              author: authorMatch ? authorMatch[1] : '',
+              authorName: authorMatch ? authorMatch[1] : '',
+              duration: null,
+              thumbnail: '',
+              viewCount: null,
+              likeCount: null,
+              timestamp: null,
+            };
+          }),
+        };
+        store.collections.unshift(col);
+        saveStoreNow();
+        const job = startCollectionLoad(col);
+        return sendJson(res, 200, { collection: col, jobId: job.id });
+      }
+
+      const normalizedUrl = lines[0] || rawInput;
+      if (!/^https?:\/\//i.test(normalizedUrl)) {
+        return sendJson(res, 400, { error: 'Ссылка должна начинаться с http:// или https://' });
+      }
+
+      // Reuse existing collection if URL matches
+      let col = store.collections.find((c) => c.url === normalizedUrl);
+      if (col) {
+        col.cookiesBrowser = cookiesBrowser;
+        if (cookiesFile !== null) col.cookiesFile = cookiesFile;
+        if (customTitle) col.title = customTitle;
+        col.updatedAt = Date.now();
+        saveStoreNow();
+        const job = startCollectionLoad(col, { replace: false });
+        return sendJson(res, 200, { collection: col, jobId: job.id, reused: true });
+      }
+
+      col = {
+        id: 'col_' + crypto.randomBytes(6).toString('hex'),
+        url: normalizedUrl,
+        title: extractCollectionTitle(normalizedUrl, customTitle),
+        cookiesBrowser,
+        cookiesFile,
+        isManualList: false,
+        createdAt: Date.now(),
+        updatedAt: Date.now(),
+        lastIndex: 0,
+        videos: [],
+      };
+      store.collections.unshift(col);
+      saveStoreNow();
+
+      const job = startCollectionLoad(col, { replace: false });
+      return sendJson(res, 200, { collection: col, jobId: job.id });
+    }
+
+    // Get full collection details
+    const colMatch = pathname.match(/^\/api\/collections\/([^/]+)$/);
+    if (colMatch) {
+      const colId = decodeURIComponent(colMatch[1]);
+      const colIdx = store.collections.findIndex((c) => c.id === colId);
+      if (colIdx === -1) return sendJson(res, 404, { error: 'Коллекция не найдена' });
+      const col = store.collections[colIdx];
+
+      if (req.method === 'GET') {
+        const activeJob = Array.from(activeJobs.values()).find(
+          (j) => j.collectionId === col.id && j.status === 'loading'
+        );
+        return sendJson(res, 200, {
+          collection: col,
+          loadingJobId: activeJob ? activeJob.id : null,
+        });
+      }
+
+      if (req.method === 'PATCH') {
+        const body = await readJsonBody(req);
+        if (Number.isInteger(body.lastIndex) && body.lastIndex >= 0) {
+          col.lastIndex = Math.min(body.lastIndex, Math.max(0, col.videos.length - 1));
+        }
+        if (typeof body.title === 'string' && body.title.trim()) {
+          col.title = body.title.trim();
+        }
+        if (typeof body.cookiesBrowser === 'string') {
+          col.cookiesBrowser = sanitizeBrowser(body.cookiesBrowser);
+        }
+        col.updatedAt = Date.now();
+        scheduleSave();
+        return sendJson(res, 200, { ok: true, lastIndex: col.lastIndex });
+      }
+
+      if (req.method === 'DELETE') {
+        for (const [jid, job] of activeJobs.entries()) {
+          if (job.collectionId === col.id) {
+            job.status = 'cancelled';
+            try { job.proc?.kill(); } catch {}
+            activeJobs.delete(jid);
+          }
+        }
+        store.collections.splice(colIdx, 1);
+        saveStoreNow();
+        return sendJson(res, 200, { ok: true });
+      }
+    }
+
+    // Sync / Refresh collection
+    const syncMatch = pathname.match(/^\/api\/collections\/([^/]+)\/sync$/);
+    if (req.method === 'POST' && syncMatch) {
+      const colId = decodeURIComponent(syncMatch[1]);
+      const col = store.collections.find((c) => c.id === colId);
+      if (!col) return sendJson(res, 404, { error: 'Коллекция не найдена' });
+      const body = await readJsonBody(req);
+      if (body.cookiesBrowser) {
+        col.cookiesBrowser = sanitizeBrowser(body.cookiesBrowser);
+      }
+      const job = startCollectionLoad(col, { replace: Boolean(body.replace) });
+      return sendJson(res, 200, { jobId: job.id });
+    }
+
+    // Stop active collection loading job
+    const stopMatch = pathname.match(/^\/api\/jobs\/([^/]+)\/stop$/);
+    if (req.method === 'POST' && stopMatch) {
+      const job = activeJobs.get(stopMatch[1]);
+      if (job && job.status === 'loading') {
+        job.status = 'cancelled';
+        try { job.proc?.kill(); } catch {}
+      }
+      return sendJson(res, 200, { ok: true });
+    }
+
+    // SSE stream for collection loading progress
+    const sseMatch = pathname.match(/^\/api\/jobs\/([^/]+)\/events$/);
+    if (req.method === 'GET' && sseMatch) {
+      const job = activeJobs.get(sseMatch[1]);
+      res.writeHead(200, {
+        'Content-Type': 'text/event-stream; charset=utf-8',
+        'Cache-Control': 'no-cache',
+        'Connection': 'keep-alive',
+      });
+      if (!job) {
+        res.write(`event: done\ndata: ${JSON.stringify({ finished: true })}\n\n`);
+        res.end();
+        return;
+      }
+
+      if (job.status === 'done') {
+        const col = store.collections.find((c) => c.id === job.collectionId);
+        res.write(`event: done\ndata: ${JSON.stringify({ collectionId: job.collectionId, total: col ? col.videos.length : 0, added: job.added })}\n\n`);
+        res.end();
+        return;
+      }
+      if (job.status === 'error') {
+        res.write(`event: error\ndata: ${JSON.stringify({ message: job.error })}\n\n`);
+        res.end();
+        return;
+      }
+
+      job.clients.add(res);
+      req.on('close', () => {
+        job.clients.delete(res);
+      });
+      return;
+    }
+
+    // Fetch video comments on demand (only when user opens comments drawer)
+    const commentsMatch = pathname.match(/^\/api\/collections\/([^/]+)\/video\/(\d+)\/comments$/);
+    if (req.method === 'GET' && commentsMatch) {
+      const colId = decodeURIComponent(commentsMatch[1]);
+      const idx = Number(commentsMatch[2]);
+      const col = store.collections.find((c) => c.id === colId);
+      if (!col || !col.videos[idx]) {
+        return sendJson(res, 404, { error: 'Video not found' });
+      }
+      const cursor = Number(urlObj.searchParams.get('cursor')) || 0;
+      const count = Number(urlObj.searchParams.get('count')) || 20;
+      try {
+        const result = await fetchVideoComments(col.videos[idx], cursor, count);
+        return sendJson(res, 200, result);
+      } catch (err) {
+        return sendJson(res, 502, { error: err.message || 'Failed to load comments' });
+      }
+    }
+
+    // Resolve video metadata + ensure stream is ready + prefetch next 2 videos
+    const resolveMatch = pathname.match(/^\/api\/collections\/([^/]+)\/video\/(\d+)$/);
+    if (req.method === 'GET' && resolveMatch) {
+      const colId = decodeURIComponent(resolveMatch[1]);
+      const idx = Number(resolveMatch[2]);
+      const col = store.collections.find((c) => c.id === colId);
+      if (!col || !col.videos[idx]) {
+        return sendJson(res, 404, { error: 'Видео не найдено' });
+      }
+      const video = col.videos[idx];
+
+      // Save progress automatically
+      col.lastIndex = idx;
+      scheduleSave();
+
+      // Trigger background prefetch of next 2 videos right away
+      prefetchNeighbors(col, idx);
+
+      try {
+        const resolved = await resolveVideoStream(video, col.cookiesBrowser, col.cookiesFile);
+        // Enrich stored metadata if it was sparse
+        if (resolved.meta) {
+          if (resolved.meta.description && !video.description) video.description = resolved.meta.description;
+          if (resolved.meta.title && (!video.title || video.title.startsWith('Видео #'))) video.title = resolved.meta.title;
+          if (resolved.meta.author && !video.author) video.author = resolved.meta.author;
+          if (resolved.meta.authorName && !video.authorName) video.authorName = resolved.meta.authorName;
+          if (resolved.meta.duration && !video.duration) video.duration = resolved.meta.duration;
+          if (resolved.meta.thumbnail && !video.thumbnail) video.thumbnail = resolved.meta.thumbnail;
+          if (resolved.meta.likeCount != null) video.likeCount = resolved.meta.likeCount;
+          if (resolved.meta.viewCount != null) video.viewCount = resolved.meta.viewCount;
+          scheduleSave();
+        }
+        if (resolved.type === 'photo') {
+          return sendJson(res, 200, {
+            ok: true,
+            type: 'photo',
+            images: resolved.images.map((u) => `/api/thumb?url=${encodeURIComponent(u)}`),
+            audioUrl: resolved.audioUrl
+              ? `/api/stream/${encodeURIComponent(col.id)}/${idx}?v=${encodeURIComponent(video.id)}`
+              : null,
+            meta: resolved.meta,
+          });
+        }
+        return sendJson(res, 200, {
+          ok: true,
+          type: 'video',
+          streamUrl: `/api/stream/${encodeURIComponent(col.id)}/${idx}?v=${encodeURIComponent(video.id)}`,
+          meta: resolved.meta,
+        });
+      } catch (err) {
+        return sendJson(res, 502, {
+          error: err.message || 'Не удалось загрузить видеопоток',
+          webpageUrl: video.url,
+        });
+      }
+    }
+
+    // Stream video bytes with HTTP Range support
+    const streamMatch = pathname.match(/^\/api\/stream\/([^/]+)\/(\d+)$/);
+    if (req.method === 'GET' && streamMatch) {
+      const colId = decodeURIComponent(streamMatch[1]);
+      const idx = Number(streamMatch[2]);
+      const col = store.collections.find((c) => c.id === colId);
+      if (!col || !col.videos[idx]) {
+        res.writeHead(404);
+        res.end('Video not found');
+        return;
+      }
+      const video = col.videos[idx];
+      try {
+        const resolved = await resolveVideoStream(video, col.cookiesBrowser, col.cookiesFile);
+        return proxyUrl(resolved.url, resolved.headers, req, res);
+      } catch (err) {
+        res.writeHead(502, { 'Content-Type': 'text/plain; charset=utf-8' });
+        res.end(err.message);
+        return;
+      }
+    }
+
+    // Proxy thumbnail images cleanly (avoids TikTok Referer blocks)
+    if (req.method === 'GET' && pathname === '/api/thumb') {
+      const target = urlObj.searchParams.get('url');
+      if (!target || !/^https?:\/\//i.test(target)) {
+        res.writeHead(400);
+        res.end('Invalid thumb url');
+        return;
+      }
+      return proxyUrl(target, {
+        'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
+        'Referer': 'https://www.tiktok.com/',
+      }, req, res);
+    }
+
+    // Static files
+    if (req.method === 'GET') {
+      return serveStatic(req, res, pathname);
+    }
+
+    res.writeHead(405);
+    res.end('Method Not Allowed');
+  } catch (err) {
+    console.error('[server] Error:', err);
+    if (!res.headersSent) {
+      sendJson(res, 500, { error: err.message || 'Internal Server Error' });
+    }
+  }
+});
+
+server.listen(PORT, HOST, () => {
+  console.log(`TikTok Collection Scroller running at http://${HOST}:${PORT}`);
+});
+
+process.on('SIGINT', () => {
+  saveStoreNow();
+  for (const job of activeJobs.values()) {
+    try { job.proc?.kill(); } catch {}
+  }
+  process.exit(0);
+});

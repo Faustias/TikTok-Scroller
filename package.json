@@ -1,0 +1,16 @@
+{
+  "name": "tiktok-collection-scroller",
+  "version": "1.0.0",
+  "description": "Zero-lag PC desktop scroller for large TikTok collections powered by yt-dlp",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js"
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/Faustias/TikTok-Scroller"
+  },
+  "engines": {
+    "node": ">=20.0.0"
+  }
+}

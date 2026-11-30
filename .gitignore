@@ -1,0 +1,14 @@
+# User data, saved collections, cookies & logs (NEVER commit!)
+data/
+*.log
+cookies.txt
+
+# Local Windows shortcuts with machine-specific paths
+*.lnk
+
+# OS & editor files
+.DS_Store
+Thumbs.db
+desktop.ini
+.vscode/
+.idea/
