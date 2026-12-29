@@ -490,6 +490,7 @@ $actionMap = @{
   3 = "like"
   4 = "toggleLock"
   5 = "playPause"
+  6 = "closeAll"
 }
 $registeredCombos = @{}
 $holdBindStr = "Ctrl+Alt"
@@ -502,7 +503,8 @@ function Sync-HotKeys($hotkeys) {
     @{ Id = 2; Key = $hotkeys.prev },
     @{ Id = 3; Key = $hotkeys.like },
     @{ Id = 4; Key = $hotkeys.lock },
-    @{ Id = 5; Key = $hotkeys.playPause }
+    @{ Id = 5; Key = $hotkeys.playPause },
+    @{ Id = 6; Key = $hotkeys.closeAll }
   )
   foreach ($item in $pairs) {
     $id = $item.Id
@@ -545,7 +547,11 @@ try {
       $hkId = [DoomWin32]::PollHotKeyId()
       if ($hkId -eq 0) { break }
       $action = $actionMap[$hkId]
-      if ($action -eq "toggleLock") {
+      if ($action -eq "closeAll") {
+        Send-Command "closeAll"
+        [DoomWin32]::PostMessage($hwnd, [DoomWin32]::WM_CLOSE, [IntPtr]::Zero, [IntPtr]::Zero) | Out-Null
+        break
+      } elseif ($action -eq "toggleLock") {
         $lastLocked = -not [bool]$lastLocked
         $alphaByte = if ($lastAlpha -ge 0) { [byte]$lastAlpha } else { [byte]230 }
         [DoomWin32]::ApplyOverlay($hwnd, $alphaByte, ($lastLocked -and (-not $tempUnlockedForDrag)))

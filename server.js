@@ -45,6 +45,7 @@ const DEFAULT_DOOMSCROLL_CONFIG = {
     lock: 'Ctrl+Alt+L',
     playPause: 'Ctrl+Alt+Space',
     dragResize: 'Ctrl+Alt',
+    closeAll: 'Ctrl+Alt+X',
   },
 };
 
@@ -1284,6 +1285,15 @@ function findChromiumBrowser() {
   return '';
 }
 
+function killAllPipProcessesSync() {
+  try {
+    spawn('powershell', [
+      '-NoProfile', '-Command',
+      "Get-CimInstance Win32_Process | Where-Object { ($_.Name -in @('msedge.exe','chrome.exe') -and $_.CommandLine -like '*pip-profile*') -or ($_.Name -eq 'powershell.exe' -and $_.CommandLine -like '*doomscroll-win32*') -or ($_.Name -eq 'tt-doomscroll-pip.exe') } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }",
+    ], { windowsHide: true, detached: true, stdio: 'ignore' }).unref();
+  } catch {}
+}
+
 function launchTauriPip() {
   const exePath = findTauriPipExe();
   if (!exePath) {
@@ -1297,6 +1307,8 @@ function launchTauriPip() {
     broadcastDoom('state', getDoomPublicState());
     return { ok: true, alreadyRunning: true, ...getDoomPublicState() };
   }
+  // Ensure no leftover duplicate PiP windows exist
+  killAllPipProcessesSync();
 
   const isTikTokLive = store.doomscroll.source === 'tiktok-live';
   const targetUrl = isTikTokLive ? 'https://www.tiktok.com/foryou' : `http://${HOST}:${PORT}/pip.html`;
@@ -1649,7 +1661,7 @@ const server = http.createServer(async (req, res) => {
         cfg.region = body.region.trim().toUpperCase();
       }
       if (body.hotkeys && typeof body.hotkeys === 'object') {
-        for (const k of ['next', 'prev', 'like', 'lock', 'playPause', 'dragResize']) {
+        for (const k of ['next', 'prev', 'like', 'lock', 'playPause', 'dragResize', 'closeAll']) {
           if (typeof body.hotkeys[k] === 'string') {
             cfg.hotkeys[k] = body.hotkeys[k].trim();
           }
@@ -1718,6 +1730,15 @@ const server = http.createServer(async (req, res) => {
       const body = await readJsonBody(req);
       const command = String(body.command || '').trim();
       if (!command) return sendJson(res, 400, { error: 'Missing command' });
+      if (command === 'closeAll') {
+        doomState.closeRequested = true;
+        doomState.running = false;
+        doomState.locked = false;
+        broadcastDoom('command', { command: 'close' });
+        broadcastDoom('state', getDoomPublicState());
+        killAllPipProcessesSync();
+        return sendJson(res, 200, { ok: true, command: 'closeAll' });
+      }
       if (command === 'toggleLock') {
         doomState.locked = !doomState.locked;
         broadcastDoom('state', getDoomPublicState());

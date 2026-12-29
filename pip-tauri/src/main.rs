@@ -17,6 +17,7 @@ struct HotkeysConfig {
     lock: Option<String>,
     play_pause: Option<String>,
     drag_resize: Option<String>,
+    close_all: Option<String>,
 }
 
 #[derive(Debug, Deserialize, Default, Clone)]
@@ -237,6 +238,7 @@ mod win {
             (3, "like"),
             (4, "toggleLock"),
             (5, "playPause"),
+            (6, "closeAll"),
         ]);
         let mut registered: HashMap<i32, String> = HashMap::new();
         let mut hold_bind_str = String::from("Ctrl+Alt");
@@ -268,7 +270,10 @@ mod win {
                     if msg.message == WM_HOTKEY {
                         let id = msg.wParam as i32;
                         if let Some(&action) = action_map.get(&id) {
-                            if action == "toggleLock" {
+                            if action == "closeAll" {
+                                send_command(&base_url, "closeAll");
+                                PostMessageW(hwnd, WM_CLOSE, 0, 0);
+                            } else if action == "toggleLock" {
                                 last_locked = !last_locked;
                                 let a = if last_alpha >= 0 { last_alpha as u8 } else { 230 };
                                 apply_overlay(hwnd, a, last_locked && !temp_unlocked);
@@ -413,6 +418,7 @@ mod win {
                                     (3, hks.like.unwrap_or_default()),
                                     (4, hks.lock.unwrap_or_default()),
                                     (5, hks.play_pause.unwrap_or_default()),
+                                    (6, hks.close_all.unwrap_or_default()),
                                 ];
                                 for (id, combo) in pairs {
                                     if registered.get(&id).map(|s| s.as_str()) == Some(combo.as_str()) {
@@ -445,7 +451,7 @@ mod win {
                 UnhookWindowsHookEx(mouse_hook);
             }
             HOLD_ACTIVE.store(false, Ordering::Relaxed);
-            for id in 1..=5 {
+            for id in 1..=6 {
                 UnregisterHotKey(std::ptr::null_mut(), id);
             }
         }
