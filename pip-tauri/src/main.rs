@@ -467,6 +467,7 @@ fn build_tiktok_clean_script(base_url: &str) -> String {
   const BASE = '__BASE_URL__';
   let autoScroll = true;
   let isLocked = false;
+  let showSidebar = false;
 
   const injectCss = () => {
     if (document.getElementById('__tt-clean-pip-css')) return;
@@ -477,56 +478,35 @@ fn build_tiktok_clean_script(base_url: &str) -> String {
         margin: 0 !important;
         padding: 0 !important;
         background: #000 !important;
-        overflow: hidden !important;
+        overflow-x: hidden !important;
         scrollbar-width: none !important;
       }
       ::-webkit-scrollbar { display: none !important; }
-      [data-e2e="nav-side-bar"],
-      [class*="SideNav"],
-      [class*="DivSideNavContainer"],
-      [class*="DivSideBar"],
-      [class*="Header"],
-      [class*="TopBar"],
+      body:not(.__tt-show-sidebar) [data-tt-sidebar="1"] {
+        display: none !important;
+        width: 0 !important;
+        min-width: 0 !important;
+        pointer-events: none !important;
+      }
+      body:not(.__tt-show-sidebar) [data-tt-main-col="1"] {
+        margin-left: 0 !important;
+        padding-left: 0 !important;
+        padding-right: 0 !important;
+        left: 0 !important;
+        width: 100vw !important;
+        max-width: 100vw !important;
+        min-width: 0 !important;
+      }
       [class*="DownloadApp"],
       [class*="GetApp"],
       [class*="Promo"],
       [class*="LoginBanner"],
-      [class*="BottomBanner"],
-      [class*="DivActionItemContainer"],
-      [class*="SectionActionBarContainer"],
-      [class*="DivFloating"],
-      [data-e2e="feed-follow"],
-      aside, header, nav {
+      [class*="BottomBanner"] {
         display: none !important;
-        width: 0 !important;
-        height: 0 !important;
-        pointer-events: none !important;
-      }
-      main, [id="main-content-homepage_hot"], [class*="DivBodyContainer"], [class*="DivMainContainer"] {
-        margin: 0 !important;
-        padding: 0 !important;
-        left: 0 !important;
-        width: 100vw !important;
-        max-width: 100vw !important;
-        background: #000 !important;
-      }
-      [data-e2e="recommend-list-item-container"],
-      [class*="DivItemContainer"],
-      [class*="DivVideoContainer"],
-      [class*="DivPlayerContainer"],
-      [class*="DivMediaCard"] {
-        margin: 0 !important;
-        padding: 0 !important;
-        width: 100vw !important;
-        height: 100vh !important;
-        max-width: 100vw !important;
-        max-height: 100vh !important;
-        border-radius: 0 !important;
-        background: #000 !important;
       }
       video {
-        width: 100vw !important;
-        height: 100vh !important;
+        width: 100% !important;
+        height: 100% !important;
         object-fit: contain !important;
         background: #000 !important;
       }
@@ -538,8 +518,8 @@ fn build_tiktok_clean_script(base_url: &str) -> String {
         z-index: 2147483647;
         padding: 8px 14px;
         border-radius: 999px;
-        background: rgba(12, 14, 20, 0.82);
-        border: 1px solid rgba(255, 255, 255, 0.2);
+        background: rgba(12, 14, 20, 0.84);
+        border: 1px solid rgba(255, 255, 255, 0.22);
         color: #fff;
         font: 700 13px system-ui, sans-serif;
         opacity: 0;
@@ -572,15 +552,42 @@ fn build_tiktok_clean_script(base_url: &str) -> String {
         height: 26px;
         border-radius: 8px;
         border: 1px solid rgba(255, 255, 255, 0.22);
-        background: rgba(17, 19, 27, 0.78);
+        background: rgba(17, 19, 27, 0.8);
         color: #fff;
         font: 700 13px system-ui, sans-serif;
         cursor: pointer;
         opacity: 0;
         transition: opacity 0.15s;
       }
-      body:hover #__tt-pip-close { opacity: 1; }
-      body.__tt-locked #__tt-pip-close { display: none !important; }
+      #__tt-pip-sidebar-btn {
+        position: fixed;
+        top: 50%;
+        left: 6px;
+        transform: translateY(-50%);
+        z-index: 2147483647;
+        width: 24px;
+        height: 44px;
+        border-radius: 8px;
+        border: 1px solid rgba(255, 255, 255, 0.22);
+        background: rgba(17, 19, 27, 0.78);
+        color: #fff;
+        font: 700 16px system-ui, sans-serif;
+        cursor: pointer;
+        display: grid;
+        place-items: center;
+        opacity: 0;
+        transition: opacity 0.15s, left 0.15s, background 0.15s;
+      }
+      #__tt-pip-sidebar-btn:hover {
+        background: rgba(254, 44, 85, 0.85);
+      }
+      body.__tt-show-sidebar #__tt-pip-sidebar-btn {
+        left: 78px;
+      }
+      body:hover #__tt-pip-close,
+      body:hover #__tt-pip-sidebar-btn { opacity: 1; }
+      body.__tt-locked #__tt-pip-close,
+      body.__tt-locked #__tt-pip-sidebar-btn { display: none !important; }
       body.__tt-locked #__tt-pip-lock { display: block !important; }
     `;
     (document.head || document.documentElement).appendChild(style);
@@ -594,6 +601,12 @@ fn build_tiktok_clean_script(base_url: &str) -> String {
     flashEl.classList.add('show');
     clearTimeout(flashTimer);
     flashTimer = setTimeout(() => flashEl.classList.remove('show'), 900);
+  };
+
+  let sidebarBtn = null;
+  const updateSidebarUI = () => {
+    document.body?.classList.toggle('__tt-show-sidebar', showSidebar);
+    if (sidebarBtn) sidebarBtn.textContent = showSidebar ? '‹' : '›';
   };
 
   const ensureHud = () => {
@@ -610,8 +623,84 @@ fn build_tiktok_clean_script(base_url: &str) -> String {
     closeBtn.onclick = () => {
       fetch(BASE + '/api/doomscroll/close', { method: 'POST' }).catch(() => {});
     };
-    document.body.append(flashEl, lockEl, closeBtn);
+    sidebarBtn = document.createElement('button');
+    sidebarBtn.id = '__tt-pip-sidebar-btn';
+    sidebarBtn.type = 'button';
+    sidebarBtn.title = 'Toggle TikTok sidebar';
+    sidebarBtn.textContent = '›';
+    sidebarBtn.onclick = (e) => {
+      e.stopPropagation();
+      showSidebar = !showSidebar;
+      updateSidebarUI();
+    };
+    document.body.append(flashEl, lockEl, closeBtn, sidebarBtn);
   };
+
+  // Dynamically tag TikTok's left sidebar & main feed container (resilient to hashed CSS class names)
+  const tagTikTokLayout = () => {
+    if (!document.body) return;
+    const candidates = document.querySelectorAll('aside, nav, [data-e2e="nav-side-bar"], [class*="SideNav"], [class*="DivSideNav"], [class*="Sidenav"], div');
+    for (const el of candidates) {
+      if (el.id && el.id.startsWith('__tt-')) continue;
+      if (el.getAttribute('data-tt-sidebar') === '1') continue;
+      const r = el.getBoundingClientRect();
+      if (r.width >= 48 && r.width <= 120 && r.left <= 6 && r.height >= window.innerHeight * 0.55) {
+        // Confirm it looks like the nav rail (contains home/logo/search links or icons)
+        if (el.querySelector('a[href="/foryou"], a[href="/"], [data-e2e="nav-foryou"], [data-e2e="tiktok-logo"], svg')) {
+          el.setAttribute('data-tt-sidebar', '1');
+        }
+      }
+    }
+
+    const v = getActiveVideo();
+    if (v) {
+      let cur = v.parentElement;
+      while (cur && cur !== document.body && cur !== document.documentElement) {
+        const cs = getComputedStyle(cur);
+        const ml = parseFloat(cs.marginLeft) || 0;
+        const pl = parseFloat(cs.paddingLeft) || 0;
+        if (ml >= 40 || pl >= 40 || cur.tagName === 'MAIN' || cur.id === 'main-content-homepage_hot') {
+          cur.setAttribute('data-tt-main-col', '1');
+        }
+        cur = cur.parentElement;
+      }
+    }
+  };
+
+  // Capture-phase drag guard: dragging the frameless window NEVER pauses TikTok video!
+  let downScreenX = 0;
+  let downScreenY = 0;
+  let downWinX = 0;
+  let downWinY = 0;
+  window.addEventListener('pointerdown', (e) => {
+    downScreenX = e.screenX;
+    downScreenY = e.screenY;
+    downWinX = window.screenX;
+    downWinY = window.screenY;
+  }, true);
+
+  window.addEventListener('click', (e) => {
+    const movedCursor = Math.abs(e.screenX - downScreenX) >= 5 || Math.abs(e.screenY - downScreenY) >= 5;
+    const movedWindow = Math.abs(window.screenX - downWinX) >= 3 || Math.abs(window.screenY - downWinY) >= 3;
+    if (movedCursor || movedWindow) {
+      e.stopImmediatePropagation();
+      e.preventDefault();
+    }
+  }, true);
+
+  // Hold-modifier + Mouse Wheel inside TikTok PiP window
+  let wheelLockUntil = 0;
+  window.addEventListener('wheel', (e) => {
+    if ((e.ctrlKey || e.altKey || e.shiftKey) && Math.abs(e.deltaY) >= 10) {
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      const now = Date.now();
+      if (now < wheelLockUntil) return;
+      wheelLockUntil = now + 260;
+      if (e.deltaY > 0) goNext();
+      else goPrev();
+    }
+  }, { passive: false, capture: true });
 
   const getActiveVideo = () => {
     const vids = Array.from(document.querySelectorAll('video'));
@@ -629,25 +718,46 @@ fn build_tiktok_clean_script(base_url: &str) -> String {
 
   const sendKey = (key, keyCode) => {
     const ev = new KeyboardEvent('keydown', { key, code: key, keyCode, which: keyCode, bubbles: true, cancelable: true });
+    (document.activeElement || document.body || document).dispatchEvent(ev);
     document.dispatchEvent(ev);
     window.dispatchEvent(ev);
   };
 
+  const scrollFeedStep = (dir) => {
+    const items = Array.from(document.querySelectorAll('article, [data-e2e="recommend-list-item-container"]'));
+    if (items.length > 1) {
+      let curIdx = 0;
+      let bestDist = Infinity;
+      const midY = window.innerHeight / 2;
+      items.forEach((it, i) => {
+        const r = it.getBoundingClientRect();
+        const dist = Math.abs((r.top + r.bottom) / 2 - midY);
+        if (dist < bestDist) { bestDist = dist; curIdx = i; }
+      });
+      const target = items[curIdx + dir];
+      if (target) {
+        target.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        return true;
+      }
+    }
+    return false;
+  };
+
   const goNext = () => {
-    const btn = document.querySelector('button[data-e2e="arrow-right"], button[aria-label*="next" i]');
-    if (btn) btn.click();
-    else sendKey('ArrowDown', 40);
+    const btn = document.querySelector('button[data-e2e="arrow-right"], button[aria-label*="next" i], button[aria-label*="следующ" i]');
+    if (btn) { btn.click(); return; }
+    if (!scrollFeedStep(1)) sendKey('ArrowDown', 40);
   };
 
   const goPrev = () => {
-    const btn = document.querySelector('button[data-e2e="arrow-left"], button[aria-label*="previous" i]');
-    if (btn) btn.click();
-    else sendKey('ArrowUp', 38);
+    const btn = document.querySelector('button[data-e2e="arrow-left"], button[aria-label*="previous" i], button[aria-label*="предыдущ" i]');
+    if (btn) { btn.click(); return; }
+    if (!scrollFeedStep(-1)) sendKey('ArrowUp', 38);
   };
 
   const triggerLike = () => {
     const v = getActiveVideo();
-    const container = v?.closest('[data-e2e="recommend-list-item-container"], article, [class*="DivItemContainer"]') || document;
+    const container = v?.closest('article, [data-e2e="recommend-list-item-container"], [class*="DivItemContainer"]') || document;
     const likeBtn = container.querySelector('[data-e2e="like-icon"], [data-e2e="browse-like-icon"], button[aria-label*="Like" i], button[aria-label*="Нравится" i]');
     if (likeBtn) {
       (likeBtn.closest('button') || likeBtn).click();
@@ -664,11 +774,12 @@ fn build_tiktok_clean_script(base_url: &str) -> String {
     else { v.pause(); flash('❚❚'); }
   };
 
-  // Auto-scroll hook on active video
+  // Auto-scroll + continuous layout tagging
   const hookedVideos = new WeakSet();
   setInterval(() => {
     injectCss();
     ensureHud();
+    tagTikTokLayout();
     const v = getActiveVideo();
     if (!v) return;
     v.loop = !autoScroll;
@@ -678,7 +789,7 @@ fn build_tiktok_clean_script(base_url: &str) -> String {
         if (autoScroll) goNext();
       });
     }
-  }, 500);
+  }, 450);
 
   // Connect to local DoomScroll SSE for global hotkeys & state
   try {
@@ -742,9 +853,11 @@ fn main() {
             }
 
             let is_tiktok_site = target_url.contains("tiktok.com");
+            let init_w = if is_tiktok_site { 400.0 } else { 320.0 };
+            let init_h = if is_tiktok_site { 710.0 } else { 568.0 };
             builder = builder
                 .title("TT DoomScroll PiP")
-                .inner_size(320.0, 568.0)
+                .inner_size(init_w, init_h)
                 .position(80.0, 80.0)
                 .decorations(false)
                 .transparent(true)

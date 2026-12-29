@@ -1287,9 +1287,10 @@ function findChromiumBrowser() {
 
 function killAllPipProcessesSync() {
   try {
+    // Gracefully close main windows first so WebView2 flushes TikTok login cookies to disk, then force-stop any stuck ones
     spawn('powershell', [
       '-NoProfile', '-Command',
-      "Get-CimInstance Win32_Process | Where-Object { ($_.Name -in @('msedge.exe','chrome.exe') -and $_.CommandLine -like '*pip-profile*') -or ($_.Name -eq 'powershell.exe' -and $_.CommandLine -like '*doomscroll-win32*') -or ($_.Name -eq 'tt-doomscroll-pip.exe') } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }",
+      "$procs = Get-CimInstance Win32_Process | Where-Object { ($_.Name -in @('msedge.exe','chrome.exe') -and $_.CommandLine -like '*pip-profile*') -or ($_.Name -eq 'powershell.exe' -and $_.CommandLine -like '*doomscroll-win32*') -or ($_.Name -eq 'tt-doomscroll-pip.exe') }; foreach ($p in $procs) { try { $gp = Get-Process -Id $p.ProcessId -ErrorAction SilentlyContinue; if ($gp) { $gp.CloseMainWindow() | Out-Null } } catch {} }; Start-Sleep -Milliseconds 600; foreach ($p in $procs) { Stop-Process -Id $p.ProcessId -Force -ErrorAction SilentlyContinue }",
     ], { windowsHide: true, detached: true, stdio: 'ignore' }).unref();
   } catch {}
 }
@@ -1698,11 +1699,8 @@ const server = http.createServer(async (req, res) => {
       doomState.locked = false;
       broadcastDoom('command', { command: 'close' });
       broadcastDoom('state', getDoomPublicState());
-      // Ensure the dedicated pip-profile browser window and helper always close even if locked
-      spawn('powershell', [
-        '-NoProfile', '-Command',
-        "Get-CimInstance Win32_Process | Where-Object { ($_.Name -in @('msedge.exe','chrome.exe') -and $_.CommandLine -like '*pip-profile*') -or ($_.Name -eq 'powershell.exe' -and $_.CommandLine -like '*doomscroll-win32*') -or ($_.Name -eq 'tt-doomscroll-pip.exe') } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }",
-      ], { windowsHide: true, detached: true, stdio: 'ignore' }).unref();
+      // Gracefully close so WebView2 flushes TikTok login cookies cleanly
+      killAllPipProcessesSync();
       return sendJson(res, 200, { ok: true });
     }
 
