@@ -1303,13 +1303,17 @@
     });
   }
 
-  // Custom Antigravity-style Desktop Titlebar Controls
-  const isDesktopMode = Boolean(window.__ttDesktop) || new URLSearchParams(window.location.search).get('desktop') === '1';
+  // Custom Antigravity-style Desktop Titlebar Controls (ONLY when hosted inside TT_APP_MODE=1)
+  const isDesktopMode = Boolean(window.__ttDesktop && typeof window.__ttWinCtrl === 'function');
   if (isDesktopMode && el.desktopTitlebar) {
     document.body.classList.add('is-desktop');
     el.desktopTitlebar.hidden = false;
     const triggerWin = (act) => {
-      if (typeof window.__ttWinCtrl === 'function') window.__ttWinCtrl(act);
+      if (typeof window.__ttWinCtrl === 'function') {
+        window.__ttWinCtrl(act);
+      } else if (act === 'close') {
+        window.close();
+      }
     };
     for (const dragEl of [el.desktopTitleDragLeft, el.desktopTitleDragArea]) {
       if (!dragEl) continue;

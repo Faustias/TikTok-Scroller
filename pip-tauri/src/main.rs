@@ -1232,7 +1232,9 @@ fn main() {
                                         let _ = win_ctrl.maximize();
                                     }
                                 } else if first.contains("/close") {
+                                    let _ = s.write_all(b"HTTP/1.1 204 No Content\r\nConnection: close\r\n\r\n");
                                     let _ = win_ctrl.close();
+                                    std::process::exit(0);
                                 }
                             }
                             let _ = s.write_all(b"HTTP/1.1 204 No Content\r\nConnection: close\r\n\r\n");

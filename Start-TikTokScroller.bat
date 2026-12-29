@@ -21,12 +21,18 @@ if errorlevel 1 (
 :launch
 set "TAURI_APP=%~dp0pip-tauri\tt-doomscroll-pip.exe"
 if exist "%TAURI_APP%" (
-    set "TT_APP_MODE=1"
-    set "TT_PORT=%PORT%"
-    set "TT_PIP_URL=%URL%/?desktop=1"
-    set "TT_WEBVIEW_DATA_DIR=%~dp0data\tauri-app-profile"
-    start "" "%TAURI_APP%"
-    goto :eof
+    findstr /m "TT_APP_MODE" "%TAURI_APP%" >nul 2>&1
+    if not errorlevel 1 (
+        REM Prevent duplicate main desktop windows
+        powershell -NoProfile -Command "$p = Get-Process -Name 'tt-doomscroll-pip' -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowTitle -eq 'TikTok Collection Scroller' } | Select-Object -First 1; if ($p) { Add-Type -MemberDefinition '[DllImport(\"user32.dll\")] public static extern bool SetForegroundWindow(IntPtr h); [DllImport(\"user32.dll\")] public static extern bool ShowWindow(IntPtr h, int n);' -Name 'WinFocus' -Namespace 'TT'; [TT.WinFocus]::ShowWindow($p.MainWindowHandle, 9) | Out-Null; [TT.WinFocus]::SetForegroundWindow($p.MainWindowHandle) | Out-Null; exit 0 } else { exit 1 }" >nul 2>&1
+        if not errorlevel 1 goto :eof
+        set "TT_APP_MODE=1"
+        set "TT_PORT=%PORT%"
+        set "TT_PIP_URL=%URL%/?desktop=1"
+        set "TT_WEBVIEW_DATA_DIR=%~dp0data\tauri-app-profile"
+        start "" "%TAURI_APP%"
+        goto :eof
+    )
 )
 
 set "EDGE=%ProgramFiles(x86)%\Microsoft\Edge\Application\msedge.exe"
