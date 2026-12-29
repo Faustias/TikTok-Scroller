@@ -283,7 +283,12 @@ mod win {
         let _ = ureq::post(&url).send_json(ureq::json!({ "command": cmd }));
     }
 
-    pub fn run_controller_loop(hwnd_raw: isize, base_url: String, webview: tauri::WebviewWindow) {
+    pub fn run_controller_loop(
+        hwnd_raw: isize,
+        base_url: String,
+        webview: tauri::WebviewWindow,
+        is_tiktok_site: bool,
+    ) {
         let hwnd = hwnd_raw as HWND;
         setup_window(hwnd);
 
@@ -310,6 +315,7 @@ mod win {
         let mut last_locked = false;
         let mut temp_unlocked = false;
         let mut last_hold_active = false;
+        let mut last_zoom: f64 = 1.0;
 
         // Drag state: 0=none, 1=move, 2=resize, 3=free-pending, 4=free-move
         let mut drag_mode = 0u8;
@@ -465,14 +471,30 @@ mod win {
                     }
                 }
 
-                // 2b. Dynamic Opacity (smooth hover fade in Lock and/or Unlocked mode)
+                // 2b. Dynamic Opacity + Native WebView2 responsive zoom for tiktok.com
+                let mut wr = RECT { left: 0, top: 0, right: 0, bottom: 0 };
+                let has_rect = GetWindowRect(hwnd, &mut wr) != 0;
+
+                if is_tiktok_site && has_rect && (tick % 6 == 0 || drag_mode == 2) {
+                    let sf = webview.scale_factor().unwrap_or(1.0).max(0.5);
+                    let logical_w = ((wr.right - wr.left) as f64) / sf;
+                    let desired_zoom = if logical_w < 560.0 {
+                        ((logical_w / 560.0).clamp(0.45, 1.0) * 50.0).round() / 50.0
+                    } else {
+                        1.0
+                    };
+                    if (desired_zoom - last_zoom).abs() >= 0.015 {
+                        last_zoom = desired_zoom;
+                        let _ = webview.set_zoom(desired_zoom);
+                    }
+                }
+
                 let use_dyn = dyn_enabled && ((last_locked && dyn_in_lock) || (!last_locked && dyn_in_unlocked));
                 let target_alpha: f32 = if use_dyn {
                     if hold_active || drag_mode != 0 {
                         dyn_idle_alpha as f32
                     } else {
-                        let mut wr = RECT { left: 0, top: 0, right: 0, bottom: 0 };
-                        let hovered = GetWindowRect(hwnd, &mut wr) != 0
+                        let hovered = has_rect
                             && cur.x >= wr.left
                             && cur.x <= wr.right
                             && cur.y >= wr.top
@@ -635,7 +657,6 @@ fn build_tiktok_clean_script(base_url: &str) -> String {
         left: 50%;
         transform: translate(-50%, -50%) scale(0.9);
         z-index: 2147483647;
-        zoom: var(--tt-inv-zoom, 1);
         padding: 8px 14px;
         border-radius: 999px;
         background: rgba(12, 14, 20, 0.84);
@@ -655,7 +676,6 @@ fn build_tiktok_clean_script(base_url: &str) -> String {
         top: 8px;
         right: 8px;
         z-index: 2147483647;
-        zoom: var(--tt-inv-zoom, 1);
         padding: 3px 8px;
         border-radius: 999px;
         background: rgba(254, 44, 85, 0.82);
@@ -669,7 +689,6 @@ fn build_tiktok_clean_script(base_url: &str) -> String {
         top: 8px;
         right: 8px;
         z-index: 2147483647;
-        zoom: var(--tt-inv-zoom, 1);
         width: 26px;
         height: 26px;
         border-radius: 8px;
@@ -687,7 +706,6 @@ fn build_tiktok_clean_script(base_url: &str) -> String {
         left: 6px;
         transform: translateY(-50%);
         z-index: 2147483647;
-        zoom: var(--tt-inv-zoom, 1);
         width: 24px;
         height: 44px;
         border-radius: 8px;
@@ -711,20 +729,17 @@ fn build_tiktok_clean_script(base_url: &str) -> String {
       body:hover #__tt-pip-sidebar-btn,
       body.__tt-hold-active #__tt-pip-close,
       body.__tt-hold-active #__tt-pip-sidebar-btn { opacity: 1 !important; }
-      body.__tt-locked:not(.__tt-hold-active) #__tt-pip-close,
-      body.__tt-locked:not(.__tt-hold-active) #__tt-pip-sidebar-btn,
-      body.__tt-locked:not(.__tt-hold-active) #__tt-pip-lock,
-      body.__tt-locked:not(.__tt-hold-active) [data-tt-sidebar="1"],
-      body.__tt-locked:not(.__tt-hold-active) [data-tt-ui="1"]:not(:has(video)) {
-        opacity: 0 !important;
-        pointer-events: none !important;
+      /* Pure-video Lock mode: hide EVERY TikTok UI element (likes, author, caption, bars, sidebar) while keeping <video> 100% visible! */
+      body.__tt-locked:not(.__tt-hold-active) * {
+        visibility: hidden !important;
+      }
+      body.__tt-locked:not(.__tt-hold-active) video,
+      body.__tt-locked:not(.__tt-hold-active) #__tt-pip-flash.show {
+        visibility: visible !important;
       }
       body.__tt-locked.__tt-hold-active #__tt-pip-lock {
         display: block !important;
         opacity: 1 !important;
-      }
-      [data-tt-ui="1"]:not(:has(video)) {
-        transition: opacity 0.16s ease !important;
       }
     `;
     (document.head || document.documentElement).appendChild(style);
@@ -773,15 +788,6 @@ fn build_tiktok_clean_script(base_url: &str) -> String {
     document.body.append(flashEl, lockEl, closeBtn, sidebarBtn);
   };
 
-  // Scale TikTok UI proportionally so bottom bar & buttons fit even in small PiP windows
-  const applyResponsiveZoom = () => {
-    const w = window.outerWidth || document.documentElement.clientWidth || 400;
-    const z = w < 560 ? Math.max(0.42, Math.min(1, w / 560)) : 1;
-    document.documentElement.style.zoom = z.toFixed(3);
-    document.documentElement.style.setProperty('--tt-inv-zoom', (1 / z).toFixed(3));
-  };
-  window.addEventListener('resize', applyResponsiveZoom);
-
   // Dynamically tag TikTok's left sidebar & main feed container (resilient to hashed CSS class names)
   const tagTikTokLayout = () => {
     if (!document.body) return;
@@ -800,17 +806,8 @@ fn build_tiktok_clean_script(base_url: &str) -> String {
 
     const v = getActiveVideo();
     if (v) {
-      // Never hide the video or any of its ancestors (clear stale data-tt-ui if TikTok moved <video>)
-      const pathSet = new Set();
-      let cur = v;
-      while (cur && cur !== document.body && cur !== document.documentElement) {
-        pathSet.add(cur);
-        if (cur.hasAttribute('data-tt-ui')) cur.removeAttribute('data-tt-ui');
-        cur = cur.parentElement;
-      }
-      cur = v.parentElement;
+      let cur = v.parentElement;
       let depth = 0;
-      let passedSlideRoot = false;
       while (cur && cur !== document.body && cur !== document.documentElement && depth < 14) {
         const cs = getComputedStyle(cur);
         const ml = parseFloat(cs.marginLeft) || 0;
@@ -818,35 +815,8 @@ fn build_tiktok_clean_script(base_url: &str) -> String {
         if (ml >= 40 || pl >= 40 || cur.tagName === 'MAIN' || cur.id === 'main-content-homepage_hot') {
           cur.setAttribute('data-tt-main-col', '1');
         }
-        // Only tag sibling UI overlays INSIDE the current video's own slide (never tag other slides!)
-        if (!passedSlideRoot && depth < 7) {
-          for (const child of cur.children) {
-            if (
-              child !== v &&
-              !pathSet.has(child) &&
-              !(child.id && child.id.startsWith('__tt-')) &&
-              child.tagName !== 'ARTICLE' &&
-              child.getAttribute('data-e2e') !== 'recommend-list-item-container' &&
-              !child.querySelector?.('video, article')
-            ) {
-              child.setAttribute('data-tt-ui', '1');
-            }
-          }
-        }
-        if (cur.tagName === 'ARTICLE' || cur.getAttribute('data-e2e') === 'recommend-list-item-container') {
-          passedSlideRoot = true;
-        }
         cur = cur.parentElement;
         depth++;
-      }
-    }
-    // Explicitly tag known TikTok UI controls/bars outside the video ancestor chain
-    const extraUi = document.querySelectorAll(
-      'header, [data-e2e="arrow-right"], [data-e2e="arrow-left"], [class*="ActionBar"], [class*="DivActionItemContainer"], [class*="DivMediaControls"], [class*="DivVideoControl"]'
-    );
-    for (const el of extraUi) {
-      if (!(el.id && el.id.startsWith('__tt-')) && !el.querySelector?.('video')) {
-        el.setAttribute('data-tt-ui', '1');
       }
     }
   };
@@ -958,12 +928,11 @@ fn build_tiktok_clean_script(base_url: &str) -> String {
     else { v.pause(); flash('❚❚'); }
   };
 
-  // Auto-scroll + continuous layout tagging + responsive zoom
+  // Auto-scroll + continuous layout tagging
   const hookedVideos = new WeakSet();
   setInterval(() => {
     injectCss();
     ensureHud();
-    applyResponsiveZoom();
     tagTikTokLayout();
     const v = getActiveVideo();
     if (!v) return;
@@ -1160,7 +1129,7 @@ fn main() {
                     let url_clone = base_url.clone();
                     let wv_clone = window.clone();
                     thread::spawn(move || {
-                        win::run_controller_loop(hwnd_raw, url_clone, wv_clone);
+                        win::run_controller_loop(hwnd_raw, url_clone, wv_clone, is_tiktok_site);
                     });
                 }
             }
