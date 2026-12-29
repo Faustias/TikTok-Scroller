@@ -31,7 +31,7 @@ fs.mkdirSync(DATA_DIR, { recursive: true });
 // Persistent Store (Atomic JSON)
 // ---------------------------------------------------------------------------
 const DEFAULT_DOOMSCROLL_CONFIG = {
-  engine: 'native-pip', // 'native-pip' | 'tauri-rust'
+  engine: 'tauri-rust', // 'tauri-rust' (Recommended) | 'native-pip'
   opacity: 0.9,
   dynamicOpacity: {
     enabled: false,
@@ -96,6 +96,8 @@ function loadStore() {
           },
         };
       }
+    } else if (!fs.existsSync(path.join(ROOT_DIR, 'pip-tauri', 'tt-doomscroll-pip.exe'))) {
+      store.doomscroll.engine = 'native-pip';
     }
   } catch (err) {
     console.error('[store] Failed to load store.json:', err.message);
