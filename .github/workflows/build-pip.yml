@@ -8,6 +8,9 @@ on:
       - '.github/workflows/build-pip.yml'
   workflow_dispatch:
 
+permissions:
+  contents: write
+
 jobs:
   build-windows:
     runs-on: windows-latest
@@ -22,3 +25,10 @@ jobs:
         with:
           name: tt-doomscroll-pip-windows-x64
           path: pip-tauri/target/release/tt-doomscroll-pip.exe
+      - name: Publish tt-doomscroll-pip.exe to GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v1.1.0
+          name: TikTok Collection Scroller v1.1.0
+          files: pip-tauri/target/release/tt-doomscroll-pip.exe
+          fail_on_unmatched_files: true
