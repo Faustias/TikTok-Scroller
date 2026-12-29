@@ -910,10 +910,10 @@
     el.activeCollectionTitle.textContent = col.title || t('defaultCollectionName');
     el.activeCollectionTitle.title = col.url || col.title;
     el.activeCollectionActions.hidden = false;
-    if (el.toggleGridViewBtn) el.toggleGridViewBtn.hidden = false;
     if (el.desktopTbSep) el.desktopTbSep.hidden = false;
     if (el.desktopTbCrumb) el.desktopTbCrumb.textContent = col.title || t('defaultCollectionName');
     el.positionTotal.textContent = String(col.videos.length);
+    if (state.gridMode) setGridView(true);
   }
 
   // -------------------------------------------------------------------------
@@ -1076,13 +1076,23 @@
       num.className = 'video-row-num';
       num.textContent = String(origIdx + 1);
 
-      const thumb = document.createElement('img');
-      thumb.className = 'video-row-thumb';
-      thumb.loading = 'lazy';
-      thumb.decoding = 'async';
-      thumb.alt = '';
+      let thumb;
       if (v.thumbnail) {
-        thumb.src = `/api/thumb?url=${encodeURIComponent(v.thumbnail)}`;
+        const img = document.createElement('img');
+        img.className = 'video-row-thumb';
+        img.loading = 'lazy';
+        img.decoding = 'async';
+        img.alt = '';
+        img.src = `/api/thumb?url=${encodeURIComponent(v.thumbnail)}`;
+        img.onerror = () => {
+          const ph = document.createElement('div');
+          ph.className = 'video-row-thumb';
+          img.replaceWith(ph);
+        };
+        thumb = img;
+      } else {
+        thumb = document.createElement('div');
+        thumb.className = 'video-row-thumb';
       }
 
       const info = document.createElement('div');
@@ -1166,33 +1176,37 @@
   }
 
   // -------------------------------------------------------------------------
-  // Large Thumbnails Grid View (Virtualized multi-column 9:16 cards)
+  // Large Thumbnails Grid View (replaces sidebar list & expands left sidebar)
   // -------------------------------------------------------------------------
-  state.gridMode = false;
+  state.gridMode = localStorage.getItem('tt_grid_mode') === '1';
 
   function setGridView(enabled) {
     state.gridMode = Boolean(enabled) && Boolean(state.activeCollection);
+    localStorage.setItem('tt_grid_mode', state.gridMode ? '1' : '0');
+    if (el.sidebar) el.sidebar.classList.toggle('grid-expanded', state.gridMode);
+    if (el.virtualList) el.virtualList.hidden = state.gridMode;
     if (el.gridView) el.gridView.hidden = !state.gridMode;
     if (el.toggleGridViewBtn) el.toggleGridViewBtn.setAttribute('aria-pressed', state.gridMode ? 'true' : 'false');
     if (state.gridMode) {
-      if (!el.videoPlayer.paused) el.videoPlayer.pause();
-      if (el.photoAudio && !el.photoAudio.paused) el.photoAudio.pause();
-      renderGridRows();
-      // Scroll active card into view
-      const pos = state.filteredIndices.indexOf(state.currentIndex);
-      if (pos >= 0 && el.gridView) {
-        const { cols, rowStep } = getGridMetrics();
-        const row = Math.floor(pos / cols);
-        el.gridView.scrollTop = Math.max(0, row * rowStep - 120);
+      requestAnimationFrame(() => {
         renderGridRows();
-      }
+        const pos = state.filteredIndices.indexOf(state.currentIndex);
+        if (pos >= 0 && el.gridView) {
+          const { cols, rowStep } = getGridMetrics();
+          const row = Math.floor(pos / cols);
+          el.gridView.scrollTop = Math.max(0, row * rowStep - 100);
+          renderGridRows();
+        }
+      });
+    } else {
+      scrollActiveRowIntoView();
     }
   }
 
   function getGridMetrics() {
-    const gap = 12;
-    const availW = Math.max(320, (el.gridView?.clientWidth || 900) - 40);
-    const cols = Math.max(2, Math.min(8, Math.floor((availW + gap) / 172)));
+    const gap = 8;
+    const availW = Math.max(260, (el.gridView?.clientWidth || 480) - 20);
+    const cols = Math.max(2, Math.min(4, Math.floor((availW + gap) / 132)));
     const cardW = Math.floor((availW - gap * (cols - 1)) / cols);
     const cardH = Math.round(cardW * 1.48);
     return { cols, gap, cardW, cardH, rowStep: cardH + gap };
@@ -1235,6 +1249,12 @@
         img.loading = 'lazy';
         img.alt = '';
         img.src = `/api/thumb?url=${encodeURIComponent(v.thumbnail)}`;
+        img.onerror = () => {
+          const ph = document.createElement('div');
+          ph.className = 'grid-card-placeholder';
+          ph.textContent = v.author ? `@${v.author}` : `#${origIdx + 1}`;
+          img.replaceWith(ph);
+        };
         card.appendChild(img);
       } else {
         const ph = document.createElement('div');
@@ -1297,8 +1317,8 @@
       if (!card) return;
       const idx = Number(card.dataset.index);
       if (Number.isInteger(idx)) {
-        setGridView(false);
         playVideoAt(idx);
+        renderGridRows();
       }
     });
   }
@@ -1333,6 +1353,18 @@
     if (state.currentIndex < 0) return;
     const pos = state.filteredIndices.indexOf(state.currentIndex);
     if (pos === -1) return;
+    if (state.gridMode && el.gridView) {
+      const { cols, rowStep } = getGridMetrics();
+      const row = Math.floor(pos / cols);
+      const top = row * rowStep;
+      const viewHeight = el.gridView.clientHeight || 500;
+      const curScroll = el.gridView.scrollTop;
+      if (top < curScroll || top + rowStep > curScroll + viewHeight) {
+        el.gridView.scrollTop = Math.max(0, top - viewHeight / 2 + rowStep / 2);
+      }
+      renderGridRows();
+      return;
+    }
     const top = pos * ROW_HEIGHT;
     const viewHeight = el.virtualList.clientHeight || 500;
     const curScroll = el.virtualList.scrollTop;

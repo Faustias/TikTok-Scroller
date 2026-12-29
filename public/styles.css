@@ -88,6 +88,12 @@ body {
   flex-direction: column;
   height: 100%;
   flex-shrink: 0;
+  transition: width 0.2s ease, max-width 0.2s ease;
+}
+
+.sidebar.grid-expanded {
+  width: clamp(440px, 44vw, 620px);
+  max-width: 52vw;
 }
 
 .sidebar-header {
@@ -1413,7 +1419,7 @@ body.is-desktop .app-shell {
   color: #fff;
 }
 
-/* Large Thumbnails Grid View */
+/* Large Thumbnails Grid View (inside expanded left sidebar) */
 #toggleGridViewBtn[aria-pressed="true"] {
   background: rgba(254, 44, 85, 0.22);
   border-color: rgba(254, 44, 85, 0.6);
@@ -1421,13 +1427,13 @@ body.is-desktop .app-shell {
 }
 
 .grid-view {
-  position: absolute;
-  inset: 0;
-  z-index: 15;
-  padding: 64px 20px 28px;
+  flex: 1;
+  min-height: 0;
+  position: relative;
+  padding: 10px;
   overflow-y: auto;
   overflow-x: hidden;
-  background: var(--bg-root);
+  background: var(--bg-sidebar);
 }
 
 .grid-spacer {
@@ -1437,11 +1443,11 @@ body.is-desktop .app-shell {
 
 .grid-viewport {
   position: absolute;
-  top: 64px;
-  left: 20px;
-  right: 20px;
+  top: 10px;
+  left: 10px;
+  right: 10px;
   display: grid;
-  gap: 12px;
+  gap: 8px;
   will-change: transform;
 }
 
