@@ -729,13 +729,11 @@ fn build_tiktok_clean_script(base_url: &str) -> String {
       body:hover #__tt-pip-sidebar-btn,
       body.__tt-hold-active #__tt-pip-close,
       body.__tt-hold-active #__tt-pip-sidebar-btn { opacity: 1 !important; }
-      /* Pure-video Lock mode: hide EVERY TikTok UI element (likes, author, caption, bars, sidebar) while keeping <video> 100% visible! */
-      body.__tt-locked:not(.__tt-hold-active) * {
-        visibility: hidden !important;
-      }
-      body.__tt-locked:not(.__tt-hold-active) video,
-      body.__tt-locked:not(.__tt-hold-active) #__tt-pip-flash.show {
-        visibility: visible !important;
+      /* Pure-video Lock mode: hide every UI element that is NOT video/canvas and does NOT contain video/canvas.
+         Never sets opacity:0 or visibility:hidden on video ancestors, so Chromium GPU compositor never culls <video>! */
+      body.__tt-locked:not(.__tt-hold-active) *:not(video):not(:has(video)):not(canvas):not(:has(canvas)):not(#__tt-pip-flash) {
+        opacity: 0 !important;
+        pointer-events: none !important;
       }
       body.__tt-locked.__tt-hold-active #__tt-pip-lock {
         display: block !important;
