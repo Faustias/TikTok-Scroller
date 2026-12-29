@@ -22,8 +22,19 @@ struct HotkeysConfig {
 
 #[derive(Debug, Deserialize, Default, Clone)]
 #[serde(rename_all = "camelCase")]
+struct DynamicOpacityConfig {
+    enabled: Option<bool>,
+    hover_opacity: Option<f64>,
+    idle_opacity: Option<f64>,
+    in_lock: Option<bool>,
+    in_unlocked: Option<bool>,
+}
+
+#[derive(Debug, Deserialize, Default, Clone)]
+#[serde(rename_all = "camelCase")]
 struct DoomConfig {
     opacity: Option<f64>,
+    dynamic_opacity: Option<DynamicOpacityConfig>,
     hotkeys: Option<HotkeysConfig>,
 }
 
@@ -288,7 +299,14 @@ mod win {
         let mut hold_bind_str = String::from("Ctrl+Alt");
         let mut hold_vks = parse_hold_vks(&hold_bind_str);
 
-        let mut last_alpha: i32 = -1;
+        let mut last_alpha: i32 = 230;
+        let mut applied_alpha: i32 = -1;
+        let mut cur_alpha: f32 = 230.0;
+        let mut dyn_enabled = false;
+        let mut dyn_hover_alpha: u8 = 64;
+        let mut dyn_idle_alpha: u8 = 242;
+        let mut dyn_in_lock = true;
+        let mut dyn_in_unlocked = false;
         let mut last_locked = false;
         let mut temp_unlocked = false;
         let mut last_hold_active = false;
@@ -327,7 +345,7 @@ mod win {
                                 PostMessageW(hwnd, WM_CLOSE, 0, 0);
                             } else if action == "toggleLock" {
                                 last_locked = !last_locked;
-                                let a = if last_alpha >= 0 { last_alpha as u8 } else { 230 };
+                                let a = if applied_alpha >= 0 { applied_alpha as u8 } else { last_alpha as u8 };
                                 apply_overlay(hwnd, a, last_locked && !temp_unlocked);
                                 sync_web_flags(&webview, last_locked, last_hold_active);
                                 send_command(&base_url, "toggleLock");
@@ -363,7 +381,7 @@ mod win {
                 if hold_active {
                     if last_locked && !temp_unlocked {
                         temp_unlocked = true;
-                        let a = if last_alpha >= 0 { last_alpha as u8 } else { 230 };
+                        let a = if applied_alpha >= 0 { applied_alpha as u8 } else { last_alpha as u8 };
                         apply_overlay(hwnd, a, false);
                     }
                     if drag_mode == 0 || drag_mode == 3 {
@@ -406,7 +424,7 @@ mod win {
                 } else {
                     if temp_unlocked {
                         temp_unlocked = false;
-                        let a = if last_alpha >= 0 { last_alpha as u8 } else { 230 };
+                        let a = if applied_alpha >= 0 { applied_alpha as u8 } else { last_alpha as u8 };
                         apply_overlay(hwnd, a, last_locked);
                     }
                     if drag_mode == 1 || drag_mode == 2 {
@@ -447,6 +465,35 @@ mod win {
                     }
                 }
 
+                // 2b. Dynamic Opacity (smooth hover fade in Lock and/or Unlocked mode)
+                let use_dyn = dyn_enabled && ((last_locked && dyn_in_lock) || (!last_locked && dyn_in_unlocked));
+                let target_alpha: f32 = if use_dyn {
+                    if hold_active || drag_mode != 0 {
+                        dyn_idle_alpha as f32
+                    } else {
+                        let mut wr = RECT { left: 0, top: 0, right: 0, bottom: 0 };
+                        let hovered = GetWindowRect(hwnd, &mut wr) != 0
+                            && cur.x >= wr.left
+                            && cur.x <= wr.right
+                            && cur.y >= wr.top
+                            && cur.y <= wr.bottom;
+                        if hovered { dyn_hover_alpha as f32 } else { dyn_idle_alpha as f32 }
+                    }
+                } else {
+                    last_alpha.clamp(12, 255) as f32
+                };
+                let diff = target_alpha - cur_alpha;
+                if diff.abs() <= 22.0 {
+                    cur_alpha = target_alpha;
+                } else {
+                    cur_alpha += diff.signum() * 22.0;
+                }
+                let next_alpha = cur_alpha.round().clamp(12.0, 255.0) as u8;
+                if next_alpha as i32 != applied_alpha {
+                    applied_alpha = next_alpha as i32;
+                    SetLayeredWindowAttributes(hwnd, 0, next_alpha, LWA_ALPHA);
+                }
+
                 // 3. Win+D / Show Desktop immunity
                 if tick % 8 == 0 && drag_mode == 0 {
                     keep_above_desktop(hwnd);
@@ -466,10 +513,19 @@ mod win {
                             let alpha = (opacity * 255.0).round() as u8;
                             let locked = st.locked.unwrap_or(false);
 
-                            if alpha as i32 != last_alpha || locked != last_locked {
-                                last_alpha = alpha as i32;
+                            if let Some(d) = cfg.dynamic_opacity {
+                                dyn_enabled = d.enabled.unwrap_or(false);
+                                dyn_hover_alpha = (d.hover_opacity.unwrap_or(0.25).clamp(0.05, 1.0) * 255.0).round() as u8;
+                                dyn_idle_alpha = (d.idle_opacity.unwrap_or(0.95).clamp(0.10, 1.0) * 255.0).round() as u8;
+                                dyn_in_lock = d.in_lock.unwrap_or(true);
+                                dyn_in_unlocked = d.in_unlocked.unwrap_or(false);
+                            }
+
+                            last_alpha = alpha as i32;
+                            if locked != last_locked || applied_alpha < 0 {
                                 last_locked = locked;
-                                apply_overlay(hwnd, alpha, locked && !temp_unlocked);
+                                let a = if applied_alpha >= 0 { applied_alpha as u8 } else { alpha };
+                                apply_overlay(hwnd, a, locked && !temp_unlocked);
                                 sync_web_flags(&webview, last_locked, last_hold_active);
                             }
 

@@ -572,6 +572,39 @@
         <input type="range" id="doomOpacitySlider" class="seek-slider" min="20" max="100" step="5" value="90">
       </label>
 
+      <div class="doom-dyn-opacity-box">
+        <label class="doom-toggle-row">
+          <input type="checkbox" id="doomDynOpacityToggle">
+          <span data-i18n="doomDynOpacityLabel">Dynamic opacity (fade on hover)</span>
+        </label>
+        <div class="doom-dyn-opacity-settings" id="doomDynOpacitySettings" hidden>
+          <label class="field">
+            <div class="doom-slider-header">
+              <span data-i18n="doomDynHoverLabel">Hover opacity</span>
+              <strong id="doomDynHoverValue">25%</strong>
+            </div>
+            <input type="range" id="doomDynHoverSlider" class="seek-slider" min="5" max="100" step="5" value="25">
+          </label>
+          <label class="field">
+            <div class="doom-slider-header">
+              <span data-i18n="doomDynIdleLabel">Not hovered opacity</span>
+              <strong id="doomDynIdleValue">95%</strong>
+            </div>
+            <input type="range" id="doomDynIdleSlider" class="seek-slider" min="10" max="100" step="5" value="95">
+          </label>
+          <div class="doom-dyn-checks">
+            <label class="doom-toggle-row">
+              <input type="checkbox" id="doomDynInLockToggle" checked>
+              <span data-i18n="doomDynInLockLabel">Enable in Lock mode</span>
+            </label>
+            <label class="doom-toggle-row">
+              <input type="checkbox" id="doomDynInUnlockedToggle">
+              <span data-i18n="doomDynInUnlockedLabel">Enable in Unlocked mode</span>
+            </label>
+          </div>
+        </div>
+      </div>
+
       <div class="doom-toggles">
         <label class="doom-toggle-row">
           <input type="checkbox" id="doomAutoScrollToggle" checked>

@@ -1236,6 +1236,30 @@ body.is-resizing-player * {
   text-overflow: ellipsis;
 }
 
+.doom-dyn-opacity-box {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: var(--radius-md);
+  background: var(--bg-surface);
+  border: 1px solid var(--border);
+}
+
+.doom-dyn-opacity-settings {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding-top: 8px;
+  border-top: 1px solid var(--border);
+}
+
+.doom-dyn-checks {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px 16px;
+}
+
 .doom-status-info {
   display: flex;
   align-items: center;

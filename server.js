@@ -33,6 +33,13 @@ fs.mkdirSync(DATA_DIR, { recursive: true });
 const DEFAULT_DOOMSCROLL_CONFIG = {
   engine: 'native-pip', // 'native-pip' | 'tauri-rust'
   opacity: 0.9,
+  dynamicOpacity: {
+    enabled: false,
+    hoverOpacity: 0.25,
+    idleOpacity: 0.95,
+    inLock: true,
+    inUnlocked: false,
+  },
   autoScroll: true,
   autoScrollPictures: false,
   source: 'feed',
@@ -52,7 +59,11 @@ const DEFAULT_DOOMSCROLL_CONFIG = {
 let store = {
   collections: [],
   tiktokAccount: null,
-  doomscroll: { ...DEFAULT_DOOMSCROLL_CONFIG, hotkeys: { ...DEFAULT_DOOMSCROLL_CONFIG.hotkeys } },
+  doomscroll: {
+    ...DEFAULT_DOOMSCROLL_CONFIG,
+    dynamicOpacity: { ...DEFAULT_DOOMSCROLL_CONFIG.dynamicOpacity },
+    hotkeys: { ...DEFAULT_DOOMSCROLL_CONFIG.hotkeys },
+  },
 };
 
 function loadStore() {
@@ -70,6 +81,10 @@ function loadStore() {
         store.doomscroll = {
           ...DEFAULT_DOOMSCROLL_CONFIG,
           ...parsed.doomscroll,
+          dynamicOpacity: {
+            ...DEFAULT_DOOMSCROLL_CONFIG.dynamicOpacity,
+            ...(parsed.doomscroll.dynamicOpacity || {}),
+          },
           hotkeys: {
             ...DEFAULT_DOOMSCROLL_CONFIG.hotkeys,
             ...(parsed.doomscroll.hotkeys || {}),
@@ -1688,6 +1703,21 @@ const server = http.createServer(async (req, res) => {
       }
       if (Number.isFinite(Number(body.opacity))) {
         cfg.opacity = Math.min(1, Math.max(0.15, Number(body.opacity)));
+      }
+      if (body.dynamicOpacity && typeof body.dynamicOpacity === 'object') {
+        if (!cfg.dynamicOpacity || typeof cfg.dynamicOpacity !== 'object') {
+          cfg.dynamicOpacity = { ...DEFAULT_DOOMSCROLL_CONFIG.dynamicOpacity };
+        }
+        const d = body.dynamicOpacity;
+        if (typeof d.enabled === 'boolean') cfg.dynamicOpacity.enabled = d.enabled;
+        if (Number.isFinite(Number(d.hoverOpacity))) {
+          cfg.dynamicOpacity.hoverOpacity = Math.min(1, Math.max(0.05, Number(d.hoverOpacity)));
+        }
+        if (Number.isFinite(Number(d.idleOpacity))) {
+          cfg.dynamicOpacity.idleOpacity = Math.min(1, Math.max(0.1, Number(d.idleOpacity)));
+        }
+        if (typeof d.inLock === 'boolean') cfg.dynamicOpacity.inLock = d.inLock;
+        if (typeof d.inUnlocked === 'boolean') cfg.dynamicOpacity.inUnlocked = d.inUnlocked;
       }
       if (typeof body.autoScroll === 'boolean') {
         cfg.autoScroll = body.autoScroll;

@@ -52,6 +52,11 @@
       hkCloseAll: 'Close all PiP windows',
       doomRegionLabel: 'Feed region',
       doomOpacityLabel: 'PiP Opacity',
+      doomDynOpacityLabel: 'Dynamic opacity (fade on hover)',
+      doomDynHoverLabel: 'Hover opacity',
+      doomDynIdleLabel: 'Not hovered opacity',
+      doomDynInLockLabel: 'Enable in Lock mode',
+      doomDynInUnlockedLabel: 'Enable in Unlocked mode',
       doomAutoScrollLabel: 'Auto-scroll (advance when video ends)',
       doomAutoScrollPicturesLabel: 'Auto scroll pictures (auto-flip photo carousels)',
       doomCollectionLabel: 'Collection to play',
@@ -257,6 +262,11 @@
       hkCloseAll: 'Закрыть все окна PiP',
       doomRegionLabel: 'Регион ленты',
       doomOpacityLabel: 'Прозрачность PiP',
+      doomDynOpacityLabel: 'Dynamic opacity (прозрачность при наведении)',
+      doomDynHoverLabel: 'Прозрачность при наведении',
+      doomDynIdleLabel: 'Прозрачность без наведения',
+      doomDynInLockLabel: 'Включить в режиме Lock',
+      doomDynInUnlockedLabel: 'Включить в режиме Unlocked',
       doomAutoScrollLabel: 'Автоскролл (следующее видео по окончании)',
       doomAutoScrollPicturesLabel: 'Auto scroll pictures (автопролистывание картинок)',
       doomCollectionLabel: 'Коллекция для просмотра',
@@ -616,6 +626,14 @@
     doomCollectionSelect: document.getElementById('doomCollectionSelect'),
     doomOpacitySlider: document.getElementById('doomOpacitySlider'),
     doomOpacityValue: document.getElementById('doomOpacityValue'),
+    doomDynOpacityToggle: document.getElementById('doomDynOpacityToggle'),
+    doomDynOpacitySettings: document.getElementById('doomDynOpacitySettings'),
+    doomDynHoverSlider: document.getElementById('doomDynHoverSlider'),
+    doomDynHoverValue: document.getElementById('doomDynHoverValue'),
+    doomDynIdleSlider: document.getElementById('doomDynIdleSlider'),
+    doomDynIdleValue: document.getElementById('doomDynIdleValue'),
+    doomDynInLockToggle: document.getElementById('doomDynInLockToggle'),
+    doomDynInUnlockedToggle: document.getElementById('doomDynInUnlockedToggle'),
     doomAutoScrollToggle: document.getElementById('doomAutoScrollToggle'),
     doomAutoScrollPicturesToggle: document.getElementById('doomAutoScrollPicturesToggle'),
     doomLockToggle: document.getElementById('doomLockToggle'),
@@ -2591,6 +2609,19 @@
     if (el.doomOpacitySlider) el.doomOpacitySlider.value = String(pct);
     if (el.doomOpacityValue) el.doomOpacityValue.textContent = `${pct}%`;
 
+    const dyn = cfg.dynamicOpacity || {};
+    const dynEnabled = Boolean(dyn.enabled);
+    if (el.doomDynOpacityToggle) el.doomDynOpacityToggle.checked = dynEnabled;
+    if (el.doomDynOpacitySettings) el.doomDynOpacitySettings.hidden = !dynEnabled;
+    const hoverPct = Math.round((dyn.hoverOpacity ?? 0.25) * 100);
+    const idlePct = Math.round((dyn.idleOpacity ?? 0.95) * 100);
+    if (el.doomDynHoverSlider) el.doomDynHoverSlider.value = String(hoverPct);
+    if (el.doomDynHoverValue) el.doomDynHoverValue.textContent = `${hoverPct}%`;
+    if (el.doomDynIdleSlider) el.doomDynIdleSlider.value = String(idlePct);
+    if (el.doomDynIdleValue) el.doomDynIdleValue.textContent = `${idlePct}%`;
+    if (el.doomDynInLockToggle) el.doomDynInLockToggle.checked = dyn.inLock !== false;
+    if (el.doomDynInUnlockedToggle) el.doomDynInUnlockedToggle.checked = Boolean(dyn.inUnlocked);
+
     if (el.doomAutoScrollToggle) el.doomAutoScrollToggle.checked = Boolean(cfg.autoScroll);
     if (el.doomAutoScrollPicturesToggle) el.doomAutoScrollPicturesToggle.checked = Boolean(cfg.autoScrollPictures);
     if (el.doomLockToggle) el.doomLockToggle.checked = Boolean(st.locked);
@@ -3017,6 +3048,41 @@
       const pct = Number(el.doomOpacitySlider.value);
       if (el.doomOpacityValue) el.doomOpacityValue.textContent = `${pct}%`;
       patchDoomConfig({ opacity: pct / 100 });
+    });
+  }
+
+  if (el.doomDynOpacityToggle) {
+    el.doomDynOpacityToggle.addEventListener('change', () => {
+      if (el.doomDynOpacitySettings) el.doomDynOpacitySettings.hidden = !el.doomDynOpacityToggle.checked;
+      patchDoomConfig({ dynamicOpacity: { enabled: el.doomDynOpacityToggle.checked } });
+    });
+  }
+
+  if (el.doomDynHoverSlider) {
+    el.doomDynHoverSlider.addEventListener('input', () => {
+      const pct = Number(el.doomDynHoverSlider.value);
+      if (el.doomDynHoverValue) el.doomDynHoverValue.textContent = `${pct}%`;
+      patchDoomConfig({ dynamicOpacity: { hoverOpacity: pct / 100 } });
+    });
+  }
+
+  if (el.doomDynIdleSlider) {
+    el.doomDynIdleSlider.addEventListener('input', () => {
+      const pct = Number(el.doomDynIdleSlider.value);
+      if (el.doomDynIdleValue) el.doomDynIdleValue.textContent = `${pct}%`;
+      patchDoomConfig({ dynamicOpacity: { idleOpacity: pct / 100 } });
+    });
+  }
+
+  if (el.doomDynInLockToggle) {
+    el.doomDynInLockToggle.addEventListener('change', () => {
+      patchDoomConfig({ dynamicOpacity: { inLock: el.doomDynInLockToggle.checked } });
+    });
+  }
+
+  if (el.doomDynInUnlockedToggle) {
+    el.doomDynInUnlockedToggle.addEventListener('change', () => {
+      patchDoomConfig({ dynamicOpacity: { inUnlocked: el.doomDynInUnlockedToggle.checked } });
     });
   }
 

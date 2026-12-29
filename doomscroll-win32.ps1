@@ -345,6 +345,11 @@ public static class DoomWin32 {
         SetWindowPos(hWnd, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_FRAMECHANGED);
     }
 
+    public static void SetAlpha(IntPtr hWnd, byte alpha) {
+        if (hWnd == IntPtr.Zero || !IsWindow(hWnd)) return;
+        SetLayeredWindowAttributes(hWnd, 0, alpha, LWA_ALPHA);
+    }
+
     public static void SetBounds(IntPtr hWnd, int x, int y, int w, int h) {
         if (hWnd == IntPtr.Zero || !IsWindow(hWnd)) return;
         SetWindowPos(hWnd, HWND_TOPMOST, x, y, w, h, SWP_NOACTIVATE);
@@ -661,6 +666,40 @@ try {
       }
     }
 
+    # 2a. Dynamic Opacity (smooth hover fade in Lock and/or Unlocked mode)
+    if ($null -eq $script:dynEnabled) {
+      $script:dynEnabled = $false
+      $script:dynHoverAlpha = 64
+      $script:dynIdleAlpha = 242
+      $script:dynInLock = $true
+      $script:dynInUnlocked = $false
+      $script:curAlpha = 230.0
+      $script:appliedAlpha = -1
+    }
+    $useDyn = $script:dynEnabled -and (($lastLocked -and $script:dynInLock) -or ((-not $lastLocked) -and $script:dynInUnlocked))
+    $targetAlpha = if ($useDyn) {
+      if ($holdActive -or $dragMode -ne "") {
+        [double]$script:dynIdleAlpha
+      } else {
+        $wr = New-Object DoomWin32+RECT
+        $hov = ([DoomWin32]::GetWindowRect($hwnd, [ref]$wr)) -and ($cur.X -ge $wr.Left -and $cur.X -le $wr.Right -and $cur.Y -ge $wr.Top -and $cur.Y -le $wr.Bottom)
+        if ($hov) { [double]$script:dynHoverAlpha } else { [double]$script:dynIdleAlpha }
+      }
+    } else {
+      if ($lastAlpha -ge 0) { [double]$lastAlpha } else { 230.0 }
+    }
+    $diffA = $targetAlpha - $script:curAlpha
+    if ([Math]::Abs($diffA) -le 22.0) {
+      $script:curAlpha = $targetAlpha
+    } else {
+      $script:curAlpha += ([Math]::Sign($diffA) * 22.0)
+    }
+    $nextA = [int][Math]::Max(12, [Math]::Min(255, [Math]::Round($script:curAlpha)))
+    if ($nextA -ne $script:appliedAlpha) {
+      $script:appliedAlpha = $nextA
+      [DoomWin32]::SetAlpha($hwnd, [byte]$nextA)
+    }
+
     # 2b. Prevent Win+D / Show Desktop from minimizing PiP
     if (($pollTick % 8) -eq 0 -and $dragMode -eq "") {
       [DoomWin32]::KeepAboveDesktop($hwnd)
@@ -695,10 +734,22 @@ try {
           }
         }
 
-        if ($alphaByte -ne $lastAlpha -or $locked -ne $lastLocked) {
-          $lastAlpha = $alphaByte
+        if ($st.config.dynamicOpacity) {
+          $d = $st.config.dynamicOpacity
+          $script:dynEnabled = [bool]$d.enabled
+          $ho = [double]($d.hoverOpacity); if ($ho -lt 0.05) { $ho = 0.05 }; if ($ho -gt 1.0) { $ho = 1.0 }
+          $io = [double]($d.idleOpacity); if ($io -lt 0.10) { $io = 0.10 }; if ($io -gt 1.0) { $io = 1.0 }
+          $script:dynHoverAlpha = [int][Math]::Round($ho * 255)
+          $script:dynIdleAlpha = [int][Math]::Round($io * 255)
+          $script:dynInLock = [bool]$d.inLock
+          $script:dynInUnlocked = [bool]$d.inUnlocked
+        }
+
+        $lastAlpha = $alphaByte
+        if ($locked -ne $lastLocked -or $script:appliedAlpha -lt 0) {
           $lastLocked = $locked
-          [DoomWin32]::ApplyOverlay($hwnd, $alphaByte, ($locked -and (-not $tempUnlockedForDrag)))
+          $aUse = if ($script:appliedAlpha -ge 0) { [byte]$script:appliedAlpha } else { $alphaByte }
+          [DoomWin32]::ApplyOverlay($hwnd, $aUse, ($locked -and (-not $tempUnlockedForDrag)))
         }
         Sync-HotKeys $st.config.hotkeys
       } catch { }
