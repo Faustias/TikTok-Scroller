@@ -1,6 +1,6 @@
 {
   "name": "tiktok-collection-scroller",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "Zero-lag PC desktop scroller for large TikTok collections powered by yt-dlp",
   "main": "server.js",
   "scripts": {

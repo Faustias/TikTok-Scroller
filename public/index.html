@@ -95,6 +95,10 @@
         </div>
 
         <div class="topbar-right">
+          <button type="button" class="btn btn-sm doom-topbar-btn glass" id="doomScrollBtn" data-i18n-title="doomBtnTitle" title="DoomScroll PiP Mode">
+            <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="3" width="20" height="14" rx="2"/><rect x="12" y="9" width="8" height="6" rx="1" fill="currentColor" stroke="none"/></svg>
+            <span data-i18n="doomBtnLabel">DoomScroll PiP</span>
+          </button>
           <button type="button" class="icon-btn updates-btn" id="updatesBtn" data-i18n-title="updatesBtnTitle" data-i18n-aria="updatesBtnTitle" title="Install & Updates (yt-dlp, Node.js, App)">
             <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
           </button>
@@ -457,6 +461,14 @@
 
       <div class="update-item">
         <div class="update-item-info">
+          <span class="update-item-title">DoomScroll PiP (Rust)</span>
+          <span class="update-item-sub" id="tauriPipStatusText" data-i18n="checkingStatus">Checking…</span>
+        </div>
+        <button type="button" class="btn btn-secondary btn-sm" id="installUpdateTauriPipBtn" data-i18n="installUpdateTauriPipBtn">Install / Update</button>
+      </div>
+
+      <div class="update-item">
+        <div class="update-item-info">
           <span class="update-item-title">TikTok Scroller</span>
           <span class="update-item-sub" id="appUpdateStatusText" data-i18n="checkingStatus">Checking…</span>
         </div>
@@ -474,6 +486,122 @@
     </div>
   </dialog>
 
+  <!-- Native Modal Dialog: DoomScroll PiP Settings & Global Keybinds -->
+  <dialog id="doomScrollDialog" class="modal" closedby="any" aria-labelledby="doomDialogTitle">
+    <div class="modal-header">
+      <h1 id="doomDialogTitle" data-i18n="doomDialogTitle">DoomScroll PiP Mode</h1>
+      <form method="dialog">
+        <button type="submit" value="close" class="icon-btn" data-i18n-aria="close" aria-label="Close" autofocus>✕</button>
+      </form>
+    </div>
+    <div class="modal-body doom-modal-body">
+      <div class="doom-status-card">
+        <div class="doom-status-info">
+          <span class="doom-status-dot" id="doomStatusDot"></span>
+          <span id="doomStatusLabel" data-i18n="doomStatusOff">PiP Offline</span>
+        </div>
+        <div class="doom-status-actions">
+          <button type="button" class="btn btn-primary btn-sm" id="doomLaunchBtn" data-i18n="doomLaunchBtn">Launch PiP</button>
+          <button type="button" class="btn btn-secondary btn-sm" id="doomCloseBtn" data-i18n="doomCloseBtn" hidden>Close PiP</button>
+        </div>
+      </div>
+
+      <div class="doom-account-card">
+        <div class="doom-account-info">
+          <span class="doom-account-title" data-i18n="tiktokAccountTitle">TikTok Account</span>
+          <span class="doom-account-sub" id="tiktokAccountStatus" data-i18n="tiktokAccountNotSigned">Not signed in</span>
+        </div>
+        <div class="doom-status-actions">
+          <button type="button" class="btn btn-secondary btn-sm" id="tiktokLoginBtn" data-i18n="tiktokLoginBtn">Log in to TikTok</button>
+          <button type="button" class="btn btn-secondary btn-sm" id="tiktokLogoutBtn" data-i18n="tiktokLogoutBtn" hidden>Sign out</button>
+        </div>
+      </div>
+
+      <label class="field">
+        <span data-i18n="doomEngineLabel">PiP Engine</span>
+        <select id="doomEngineSelect" class="input input-sm">
+          <option value="native-pip" data-i18n="doomEngineNative">Native Browser PiP (Chromium)</option>
+          <option value="tauri-rust" data-i18n="doomEngineTauri">Custom Overlay (Rust + Tauri v2)</option>
+        </select>
+        <span class="field-hint" id="doomEngineHint" hidden></span>
+      </label>
+
+      <div class="field-grid">
+        <label class="field">
+          <span data-i18n="doomSourceLabel">Video source</span>
+          <select id="doomSourceSelect" class="input input-sm">
+            <option value="feed" data-i18n="doomSourceFeed">TikTok Feed (No login)</option>
+            <option value="tiktok-live" data-i18n="doomSourceLive">TikTok.com For You (Your Account)</option>
+            <option value="collection" data-i18n="doomSourceCollection">Current Collection</option>
+          </select>
+        </label>
+
+        <label class="field" id="doomRegionField">
+          <span data-i18n="doomRegionLabel">Feed region</span>
+          <select id="doomRegionSelect" class="input input-sm">
+            <option value="US">United States (US)</option>
+            <option value="RU">Russia (RU)</option>
+            <option value="GB">United Kingdom (GB)</option>
+            <option value="DE">Germany (DE)</option>
+            <option value="FR">France (FR)</option>
+            <option value="JP">Japan (JP)</option>
+            <option value="BR">Brazil (BR)</option>
+          </select>
+        </label>
+      </div>
+
+      <label class="field">
+        <div class="doom-slider-header">
+          <span data-i18n="doomOpacityLabel">PiP Opacity</span>
+          <strong id="doomOpacityValue">90%</strong>
+        </div>
+        <input type="range" id="doomOpacitySlider" class="seek-slider" min="20" max="100" step="5" value="90">
+      </label>
+
+      <div class="doom-toggles">
+        <label class="doom-toggle-row">
+          <input type="checkbox" id="doomAutoScrollToggle" checked>
+          <span data-i18n="doomAutoScrollLabel">Auto-scroll (advance when video ends)</span>
+        </label>
+        <label class="doom-toggle-row">
+          <input type="checkbox" id="doomLockToggle">
+          <span data-i18n="doomLockLabel">Lock (Click-through: ignores all clicks &amp; dragging)</span>
+        </label>
+      </div>
+
+      <div class="doom-hotkeys-section">
+        <div class="doom-hotkeys-title" data-i18n="doomHotkeysTitle">Global Hotkeys (work in games &amp; while Locked)</div>
+        <div class="doom-hotkeys-grid">
+          <div class="hotkey-row">
+            <span data-i18n="hkNext">Next video</span>
+            <button type="button" class="hotkey-btn" data-hk="next">Ctrl+Alt+Down</button>
+          </div>
+          <div class="hotkey-row">
+            <span data-i18n="hkPrev">Previous video</span>
+            <button type="button" class="hotkey-btn" data-hk="prev">Ctrl+Alt+Up</button>
+          </div>
+          <div class="hotkey-row">
+            <span data-i18n="hkLike">Like video (saves to DoomScroll Likes)</span>
+            <button type="button" class="hotkey-btn" data-hk="like">Ctrl+Alt+K</button>
+          </div>
+          <div class="hotkey-row">
+            <span data-i18n="hkLock">Lock / Unlock click-through</span>
+            <button type="button" class="hotkey-btn" data-hk="lock">Ctrl+Alt+L</button>
+          </div>
+          <div class="hotkey-row">
+            <span data-i18n="hkPlayPause">Play / Pause</span>
+            <button type="button" class="hotkey-btn" data-hk="playPause">Ctrl+Alt+Space</button>
+          </div>
+          <div class="hotkey-row">
+            <span data-i18n="hkDragResize">Hold + LMB Move / RMB Resize</span>
+            <button type="button" class="hotkey-btn" data-hk="dragResize">Ctrl+Alt</button>
+          </div>
+        </div>
+        <p class="field-hint" data-i18n="doomHotkeysHint">Click any bind button and press a key combination (e.g. Ctrl+Alt+L or F8). Press Esc to cancel.</p>
+      </div>
+    </div>
+  </dialog>
+
   <!-- Native Modal Dialog: Comment Image Lightbox -->
   <dialog id="imageLightboxDialog" class="lightbox-modal" closedby="any" aria-label="Image preview">
     <form method="dialog" class="lightbox-close-form">
@@ -481,6 +609,9 @@
     </form>
     <img id="lightboxImg" class="lightbox-img" alt="">
   </dialog>
+
+  <!-- Dedicated video element for Native Borderless DoomScroll PiP -->
+  <video id="doomPipVideo" class="sr-pip-video" playsinline preload="auto"></video>
 
   <!-- Toast Notification -->
   <div class="toast" id="toast" role="status" aria-live="polite" hidden></div>

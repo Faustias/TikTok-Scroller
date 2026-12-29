@@ -24,11 +24,54 @@
       goBtn: 'Go',
       videoListAria: 'Video list',
       helpTitle: 'Keyboard shortcuts (?)',
+      doomBtnTitle: 'DoomScroll PiP Mode (always-on-top overlay)',
+      doomBtnLabel: 'DoomScroll PiP',
+      doomDialogTitle: 'DoomScroll PiP Mode',
+      doomStatusOff: 'PiP Offline',
+      doomStatusRunning: 'PiP Active (Always on Top)',
+      doomStatusLocked: 'PiP Locked (Click-Through)',
+      doomLaunchBtn: 'Launch PiP',
+      doomCloseBtn: 'Close PiP',
+      doomSourceLabel: 'Video source',
+      doomEngineLabel: 'PiP Engine',
+      doomEngineNative: 'Native Browser PiP (Chromium)',
+      doomEngineTauri: 'Custom Overlay (Rust + Tauri v2)',
+      doomTauriReady: 'Rust + Tauri v2 binary found and ready!',
+      doomTauriMissing: 'Not built yet: run pip-tauri/Build-TauriPiP.bat or download tt-doomscroll-pip.exe from GitHub Actions and place it in pip-tauri/.',
+      doomSourceFeed: 'TikTok Feed (No login)',
+      doomSourceLive: 'TikTok.com For You (Your Account)',
+      doomSourceCollection: 'Current Collection',
+      tiktokAccountTitle: 'TikTok Account',
+      tiktokAccountNotSigned: 'Not signed in',
+      tiktokAccountSigned: 'Session saved (ready for For You)',
+      tiktokLoginBtn: 'Log in to TikTok',
+      tiktokLogoutBtn: 'Sign out',
+      tiktokLoginOpened: 'TikTok login window opened. Sign in and close it when done.',
+      tiktokLoggedOut: 'TikTok session cleared',
+      hkDragResize: 'Hold + LMB Move / RMB Resize',
+      doomRegionLabel: 'Feed region',
+      doomOpacityLabel: 'PiP Opacity',
+      doomAutoScrollLabel: 'Auto-scroll (advance when video ends)',
+      doomLockLabel: 'Lock (Click-through: ignores all clicks & dragging)',
+      doomHotkeysTitle: 'Global Hotkeys (work in games & while Locked)',
+      hkNext: 'Next video',
+      hkPrev: 'Previous video',
+      hkLike: 'Like video (saves to DoomScroll Likes)',
+      hkLock: 'Lock / Unlock click-through',
+      hkPlayPause: 'Play / Pause',
+      doomHotkeysHint: 'Click any bind button and press a key combination (e.g. Ctrl+Alt+L or F8). Press Esc to cancel.',
+      hkPressKeys: 'Press keys…',
+      doomLaunched: 'DoomScroll PiP launched!',
+      doomClosed: 'DoomScroll PiP closed',
       updatesBtnTitle: 'Install & Updates (yt-dlp, Node.js, App)',
       updatesDialogTitle: 'Install & Updates',
       checkingStatus: 'Checking…',
       installUpdateYtDlpBtn: 'Install / Update',
       installUpdateNodeBtn: 'Install / Update',
+      installUpdateTauriPipBtn: 'Install / Update',
+      tauriPipInstalled: 'Installed (ready)',
+      tauriPipUpdated: 'Rust + Tauri PiP installed!',
+      tauriPipFailed: 'Rust PiP install failed: {err}',
       checkUpdatesBtn: 'Check updates',
       updateAppBtn: 'Update app',
       installedVer: 'Installed: {v}',
@@ -183,11 +226,54 @@
       goBtn: 'Идти',
       videoListAria: 'Список видео',
       helpTitle: 'Горячие клавиши (?)',
+      doomBtnTitle: 'Режим DoomScroll PiP (поверх всех окон)',
+      doomBtnLabel: 'DoomScroll PiP',
+      doomDialogTitle: 'Режим DoomScroll PiP',
+      doomStatusOff: 'PiP выключен',
+      doomStatusRunning: 'PiP активен (поверх окон)',
+      doomStatusLocked: 'PiP заблокирован (сквозь клики)',
+      doomLaunchBtn: 'Запустить PiP',
+      doomCloseBtn: 'Закрыть PiP',
+      doomSourceLabel: 'Источник видео',
+      doomEngineLabel: 'Движок PiP',
+      doomEngineNative: 'Нативный PiP браузера (Chromium)',
+      doomEngineTauri: 'Кастомный оверлей (Rust + Tauri v2)',
+      doomTauriReady: 'Бинарник Rust + Tauri v2 найден и готов к запуску!',
+      doomTauriMissing: 'Ещё не собран: запустите pip-tauri/Build-TauriPiP.bat или скачайте tt-doomscroll-pip.exe из GitHub Actions и положите в папку pip-tauri/.',
+      doomSourceFeed: 'Лента TikTok (без входа)',
+      doomSourceLive: 'TikTok.com Рекомендации (ваш аккаунт)',
+      doomSourceCollection: 'Текущая коллекция',
+      tiktokAccountTitle: 'Аккаунт TikTok',
+      tiktokAccountNotSigned: 'Вход не выполнен',
+      tiktokAccountSigned: 'Сессия сохранена (можно открыть вашу ленту)',
+      tiktokLoginBtn: 'Войти в TikTok',
+      tiktokLogoutBtn: 'Выйти',
+      tiktokLoginOpened: 'Открыто окно входа TikTok. Войдите в аккаунт и закройте окно.',
+      tiktokLoggedOut: 'Сессия TikTok очищена',
+      hkDragResize: 'Зажать + ЛКМ двигать / ПКМ размер',
+      doomRegionLabel: 'Регион ленты',
+      doomOpacityLabel: 'Прозрачность PiP',
+      doomAutoScrollLabel: 'Автоскролл (следующее видео по окончании)',
+      doomLockLabel: 'Lock (сквозь клики: не выделяется и не перетаскивается)',
+      doomHotkeysTitle: 'Глобальные бинды (работают в играх и в режиме Lock)',
+      hkNext: 'Следующее видео',
+      hkPrev: 'Предыдущее видео',
+      hkLike: 'Лайк (сохраняет в DoomScroll Likes)',
+      hkLock: 'Вкл / Выкл Lock (некликабельность)',
+      hkPlayPause: 'Пауза / Воспроизведение',
+      doomHotkeysHint: 'Нажмите на любой бинд и зажмите нужную комбинацию (например, Ctrl+Alt+L или F8). Esc - отмена.',
+      hkPressKeys: 'Нажмите клавиши…',
+      doomLaunched: 'DoomScroll PiP запущен!',
+      doomClosed: 'DoomScroll PiP закрыт',
       updatesBtnTitle: 'Установка и обновления (yt-dlp, Node.js, приложение)',
       updatesDialogTitle: 'Установка и обновления',
       checkingStatus: 'Проверка…',
       installUpdateYtDlpBtn: 'Установить / Обновить',
       installUpdateNodeBtn: 'Установить / Обновить',
+      installUpdateTauriPipBtn: 'Установить / Обновить',
+      tauriPipInstalled: 'Установлено (готово)',
+      tauriPipUpdated: 'Rust + Tauri PiP установлен!',
+      tauriPipFailed: 'Ошибка установки Rust PiP: {err}',
       checkUpdatesBtn: 'Проверить обновления',
       updateAppBtn: 'Обновить',
       installedVer: 'Установлено: {v}',
@@ -417,10 +503,12 @@
     updatesDialog: document.getElementById('updatesDialog'),
     installUpdateYtDlpBtn: document.getElementById('installUpdateYtDlpBtn'),
     installUpdateNodeBtn: document.getElementById('installUpdateNodeBtn'),
+    installUpdateTauriPipBtn: document.getElementById('installUpdateTauriPipBtn'),
     checkAppUpdateBtn: document.getElementById('checkAppUpdateBtn'),
     applyAppUpdateBtn: document.getElementById('applyAppUpdateBtn'),
     ytDlpStatusText: document.getElementById('ytDlpStatusText'),
     nodeStatusText: document.getElementById('nodeStatusText'),
+    tauriPipStatusText: document.getElementById('tauriPipStatusText'),
     appUpdateStatusText: document.getElementById('appUpdateStatusText'),
     welcomeState: document.getElementById('welcomeState'),
     quickAddForm: document.getElementById('quickAddForm'),
@@ -497,6 +585,25 @@
     refreshAfterCaptureBtn: document.getElementById('refreshAfterCaptureBtn'),
 
     helpDialog: document.getElementById('helpDialog'),
+    doomScrollBtn: document.getElementById('doomScrollBtn'),
+    doomScrollDialog: document.getElementById('doomScrollDialog'),
+    doomStatusDot: document.getElementById('doomStatusDot'),
+    doomStatusLabel: document.getElementById('doomStatusLabel'),
+    doomLaunchBtn: document.getElementById('doomLaunchBtn'),
+    doomCloseBtn: document.getElementById('doomCloseBtn'),
+    doomEngineSelect: document.getElementById('doomEngineSelect'),
+    doomEngineHint: document.getElementById('doomEngineHint'),
+    doomSourceSelect: document.getElementById('doomSourceSelect'),
+    doomRegionField: document.getElementById('doomRegionField'),
+    doomRegionSelect: document.getElementById('doomRegionSelect'),
+    doomOpacitySlider: document.getElementById('doomOpacitySlider'),
+    doomOpacityValue: document.getElementById('doomOpacityValue'),
+    doomAutoScrollToggle: document.getElementById('doomAutoScrollToggle'),
+    doomLockToggle: document.getElementById('doomLockToggle'),
+    tiktokAccountStatus: document.getElementById('tiktokAccountStatus'),
+    tiktokLoginBtn: document.getElementById('tiktokLoginBtn'),
+    tiktokLogoutBtn: document.getElementById('tiktokLogoutBtn'),
+    doomPipVideo: document.getElementById('doomPipVideo'),
     imageLightboxDialog: document.getElementById('imageLightboxDialog'),
     lightboxImg: document.getElementById('lightboxImg'),
     langSwitcher: document.getElementById('langSwitcher'),
@@ -1537,7 +1644,7 @@
     // Ignore when typing in inputs or when a modal dialog is open
     const tag = document.activeElement?.tagName;
     if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
-    if (el.addCollectionDialog.open || el.helpDialog.open || el.updatesDialog?.open || el.imageLightboxDialog?.open) return;
+    if (el.addCollectionDialog.open || el.helpDialog.open || el.updatesDialog?.open || el.imageLightboxDialog?.open || el.doomScrollDialog?.open) return;
 
     switch (e.key) {
       case 'ArrowDown':
@@ -1727,6 +1834,9 @@
       if (el.nodeStatusText) {
         el.nodeStatusText.textContent = t('installedVer', { v: s.nodeVersion || '-' });
       }
+      if (el.tauriPipStatusText) {
+        el.tauriPipStatusText.textContent = s.tauriPipInstalled ? t('tauriPipInstalled') : t('notInstalled');
+      }
       if (el.appUpdateStatusText) {
         el.appUpdateStatusText.textContent = `v${s.appVersion || '1.0.0'}`;
       }
@@ -1779,6 +1889,23 @@
       } finally {
         el.installUpdateNodeBtn.disabled = false;
         el.installUpdateNodeBtn.textContent = t('installUpdateNodeBtn');
+      }
+    });
+  }
+
+  if (el.installUpdateTauriPipBtn) {
+    el.installUpdateTauriPipBtn.addEventListener('click', async () => {
+      el.installUpdateTauriPipBtn.disabled = true;
+      el.installUpdateTauriPipBtn.textContent = t('working');
+      try {
+        await apiFetch('/api/tools/tauri-pip', { method: 'POST' });
+        if (el.tauriPipStatusText) el.tauriPipStatusText.textContent = t('tauriPipInstalled');
+        showToast(t('tauriPipUpdated'), 3500);
+      } catch (err) {
+        showToast(t('tauriPipFailed', { err: err.message }), 5500);
+      } finally {
+        el.installUpdateTauriPipBtn.disabled = false;
+        el.installUpdateTauriPipBtn.textContent = t('installUpdateTauriPipBtn');
       }
     });
   }
@@ -2386,6 +2513,510 @@
   if (el.loadMoreCommentsBtn) {
     el.loadMoreCommentsBtn.addEventListener('click', () => loadComments({ append: true }));
   }
+
+  // -------------------------------------------------------------------------
+  // DoomScroll PiP Controls, Keybind Recorder & Live SSE Sync
+  // -------------------------------------------------------------------------
+  let doomLatestState = null;
+  let recordingHotkeyKey = null;
+
+  function renderDoomState(st) {
+    if (!st) return;
+    doomLatestState = st;
+    const cfg = st.config || {};
+
+    if (el.doomScrollBtn) {
+      el.doomScrollBtn.classList.toggle('is-active', Boolean(st.running));
+    }
+    if (el.doomStatusDot && el.doomStatusLabel) {
+      el.doomStatusDot.className = 'doom-status-dot' + (st.running ? (st.locked ? ' locked' : ' running') : '');
+      el.doomStatusLabel.textContent = st.running
+        ? (st.locked ? t('doomStatusLocked') : t('doomStatusRunning'))
+        : t('doomStatusOff');
+    }
+    if (el.doomLaunchBtn) el.doomLaunchBtn.hidden = Boolean(st.running);
+    if (el.doomCloseBtn) el.doomCloseBtn.hidden = !st.running;
+
+    if (el.doomEngineSelect) el.doomEngineSelect.value = cfg.engine || 'native-pip';
+    if (el.doomEngineHint) {
+      const isTauri = (cfg.engine || 'native-pip') === 'tauri-rust';
+      el.doomEngineHint.hidden = !isTauri;
+      if (isTauri) {
+        el.doomEngineHint.textContent = st.tauriPipBuilt ? t('doomTauriReady') : t('doomTauriMissing');
+      }
+    }
+
+    if (el.doomSourceSelect) el.doomSourceSelect.value = cfg.source || 'feed';
+    if (el.doomRegionSelect) el.doomRegionSelect.value = cfg.region || 'US';
+    if (el.doomRegionField) el.doomRegionField.hidden = (cfg.source || 'feed') !== 'feed';
+
+    const pct = Math.round((cfg.opacity ?? 0.9) * 100);
+    if (el.doomOpacitySlider) el.doomOpacitySlider.value = String(pct);
+    if (el.doomOpacityValue) el.doomOpacityValue.textContent = `${pct}%`;
+
+    if (el.doomAutoScrollToggle) el.doomAutoScrollToggle.checked = Boolean(cfg.autoScroll);
+    if (el.doomLockToggle) el.doomLockToggle.checked = Boolean(st.locked);
+
+    const hks = cfg.hotkeys || {};
+    for (const btn of document.querySelectorAll('#doomScrollDialog .hotkey-btn')) {
+      const k = btn.dataset.hk;
+      if (k && recordingHotkeyKey !== k) {
+        btn.textContent = hks[k] || '—';
+      }
+    }
+  }
+
+  async function patchDoomConfig(patch) {
+    try {
+      const st = await apiFetch('/api/doomscroll/config', {
+        method: 'PATCH',
+        body: JSON.stringify(patch),
+      });
+      renderDoomState(st);
+    } catch (err) {
+      showToast(err.message, 3500);
+    }
+  }
+
+  async function refreshTikTokAccountStatus() {
+    try {
+      const res = await apiFetch('/api/tiktok/account');
+      if (el.tiktokAccountStatus) {
+        el.tiktokAccountStatus.textContent = res.hasSession ? t('tiktokAccountSigned') : t('tiktokAccountNotSigned');
+      }
+      if (el.tiktokLogoutBtn) {
+        el.tiktokLogoutBtn.hidden = !res.hasSession;
+      }
+    } catch {}
+  }
+
+  if (el.tiktokLoginBtn) {
+    el.tiktokLoginBtn.addEventListener('click', async () => {
+      try {
+        await apiFetch('/api/tiktok/login', { method: 'POST' });
+        showToast(t('tiktokLoginOpened'), 4500);
+        setTimeout(refreshTikTokAccountStatus, 4000);
+      } catch (err) {
+        showToast(err.message, 4000);
+      }
+    });
+  }
+
+  if (el.tiktokLogoutBtn) {
+    el.tiktokLogoutBtn.addEventListener('click', async () => {
+      try {
+        await apiFetch('/api/tiktok/logout', { method: 'POST' });
+        await refreshTikTokAccountStatus();
+        showToast(t('tiktokLoggedOut'), 2500);
+      } catch (err) {
+        showToast(err.message, 4000);
+      }
+    });
+  }
+
+  if (el.doomScrollBtn && el.doomScrollDialog) {
+    el.doomScrollBtn.addEventListener('click', async () => {
+      el.doomScrollDialog.showModal();
+      refreshTikTokAccountStatus();
+      try {
+        const st = await apiFetch('/api/doomscroll/state');
+        renderDoomState(st);
+      } catch {}
+    });
+    el.doomScrollDialog.addEventListener('close', () => {
+      recordingHotkeyKey = null;
+      el.doomScrollDialog.returnValue = '';
+    });
+  }
+
+  // -------------------------------------------------------------------------
+  // Native Borderless DoomScroll PiP Player (requestPictureInPicture + Win32)
+  // -------------------------------------------------------------------------
+  const doomPlayer = {
+    active: false,
+    items: [],
+    index: -1,
+    seenIds: new Set(),
+    fetching: false,
+    reqId: 0,
+  };
+
+  async function doomLoadMoreFeed() {
+    if (doomPlayer.fetching) return;
+    doomPlayer.fetching = true;
+    try {
+      const region = el.doomRegionSelect?.value || doomLatestState?.config?.region || 'US';
+      const data = await apiFetch(`/api/doomscroll/feed?region=${encodeURIComponent(region)}&count=12`);
+      for (const it of (data.items || [])) {
+        if (!doomPlayer.seenIds.has(it.id)) {
+          doomPlayer.seenIds.add(it.id);
+          doomPlayer.items.push(it);
+        }
+      }
+    } catch {}
+    finally {
+      doomPlayer.fetching = false;
+    }
+  }
+
+  async function doomPlayIndex(idx) {
+    if (idx < 0 || idx >= doomPlayer.items.length || !el.doomPipVideo) return false;
+    const reqId = ++doomPlayer.reqId;
+    doomPlayer.index = idx;
+    const item = doomPlayer.items[idx];
+    const source = doomLatestState?.config?.source || el.doomSourceSelect?.value || 'feed';
+
+    if (source === 'feed' && doomPlayer.items.length - idx <= 3) {
+      doomLoadMoreFeed();
+    }
+
+    let streamUrl = item.streamUrl || '';
+    if (!streamUrl && state.activeCollection && idx === state.currentIndex && el.videoPlayer.getAttribute('src')) {
+      streamUrl = el.videoPlayer.getAttribute('src');
+    }
+    if (!streamUrl && state.activeCollection) {
+      try {
+        const res = await apiFetch(`/api/collections/${encodeURIComponent(state.activeCollection.id)}/video/${idx}`);
+        if (reqId !== doomPlayer.reqId) return false;
+        if (res.type === 'photo') {
+          return doomStep(1);
+        }
+        streamUrl = res.streamUrl;
+      } catch {
+        if (reqId !== doomPlayer.reqId) return false;
+        return doomStep(1);
+      }
+    }
+    if (!streamUrl || reqId !== doomPlayer.reqId) return false;
+
+    el.doomPipVideo.src = streamUrl;
+    el.doomPipVideo.volume = el.videoPlayer.volume;
+    el.doomPipVideo.muted = el.videoPlayer.muted;
+    el.doomPipVideo.loop = !(doomLatestState?.config?.autoScroll ?? true);
+
+    if ('mediaSession' in navigator) {
+      try {
+        navigator.mediaSession.metadata = new MediaMetadata({
+          title: item.title || item.description || 'TikTok',
+          artist: item.author ? `@${item.author}` : (item.authorName || 'TikTok'),
+        });
+      } catch {}
+    }
+
+    await new Promise((resolve) => {
+      const done = () => {
+        el.doomPipVideo.removeEventListener('loadedmetadata', done);
+        el.doomPipVideo.removeEventListener('error', done);
+        resolve();
+      };
+      el.doomPipVideo.addEventListener('loadedmetadata', done, { once: true });
+      el.doomPipVideo.addEventListener('error', done, { once: true });
+      setTimeout(done, 4500);
+    });
+    if (reqId !== doomPlayer.reqId) return false;
+    await el.doomPipVideo.play().catch(() => {});
+    return true;
+  }
+
+  async function doomStep(delta) {
+    if (!doomPlayer.active) return false;
+    const nextIdx = doomPlayer.index + delta;
+    if (nextIdx < 0) return false;
+    const source = doomLatestState?.config?.source || el.doomSourceSelect?.value || 'feed';
+    if (nextIdx >= doomPlayer.items.length) {
+      if (source === 'feed') {
+        await doomLoadMoreFeed();
+        if (nextIdx < doomPlayer.items.length) return doomPlayIndex(nextIdx);
+      }
+      return false;
+    }
+    return doomPlayIndex(nextIdx);
+  }
+
+  async function doomToggleLike() {
+    const item = doomPlayer.items[doomPlayer.index];
+    if (!item) return;
+    try {
+      const res = await apiFetch('/api/doomscroll/like', {
+        method: 'POST',
+        body: JSON.stringify({ video: item }),
+      });
+      item.liked = Boolean(res.liked);
+      showToast(item.liked ? '♥ Saved to DoomScroll Likes' : '♡ Removed from DoomScroll Likes', 1800);
+      loadCollectionsList();
+    } catch {}
+  }
+
+  async function doomStopNativePip() {
+    doomPlayer.active = false;
+    if (document.pictureInPictureElement === el.doomPipVideo) {
+      try { await document.exitPictureInPicture(); } catch {}
+    }
+    if (el.doomPipVideo) {
+      el.doomPipVideo.pause();
+      el.doomPipVideo.removeAttribute('src');
+      el.doomPipVideo.load();
+    }
+  }
+
+  if (el.doomPipVideo) {
+    el.doomPipVideo.addEventListener('ended', () => {
+      if (doomPlayer.active && (doomLatestState?.config?.autoScroll ?? true)) {
+        doomStep(1);
+      }
+    });
+    el.doomPipVideo.addEventListener('error', () => {
+      if (doomPlayer.active && el.doomPipVideo.getAttribute('src')) {
+        setTimeout(() => doomStep(1), 500);
+      }
+    });
+    el.doomPipVideo.addEventListener('leavepictureinpicture', () => {
+      if (doomPlayer.active) {
+        doomPlayer.active = false;
+        el.doomPipVideo.pause();
+        el.doomPipVideo.removeAttribute('src');
+        el.doomPipVideo.load();
+        apiFetch('/api/doomscroll/close', { method: 'POST' }).catch(() => {});
+      }
+    });
+  }
+
+  if (el.doomEngineSelect) {
+    el.doomEngineSelect.addEventListener('change', () => {
+      patchDoomConfig({ engine: el.doomEngineSelect.value });
+    });
+  }
+
+  if (el.doomLaunchBtn) {
+    el.doomLaunchBtn.addEventListener('click', async () => {
+      el.doomLaunchBtn.disabled = true;
+      try {
+        const engine = el.doomEngineSelect?.value || 'native-pip';
+        const source = el.doomSourceSelect.value;
+        const patch = {
+          engine,
+          source,
+          region: el.doomRegionSelect.value,
+          collectionId: state.activeCollection?.id || null,
+        };
+        await patchDoomConfig(patch);
+
+        // Option 2: Custom Borderless Overlay (Rust + Tauri v2)
+        if (engine === 'tauri-rust') {
+          if (!el.videoPlayer.paused) el.videoPlayer.pause();
+          const st = await apiFetch('/api/doomscroll/launch-tauri', { method: 'POST' });
+          renderDoomState(st);
+          el.doomScrollDialog.close('launch');
+          showToast(t('doomLaunched'), 2500);
+          return;
+        }
+
+        // Logged-in TikTok.com For You uses frameless app window; Feed & Collection use TRUE Native Borderless PiP!
+        if (source === 'tiktok-live' || !document.pictureInPictureEnabled || !el.doomPipVideo) {
+          const st = await apiFetch('/api/doomscroll/launch', { method: 'POST' });
+          renderDoomState(st);
+          showToast(t('doomLaunched'), 2500);
+          return;
+        }
+
+        // Pause main player so audio doesn't overlap
+        if (!el.videoPlayer.paused) el.videoPlayer.pause();
+
+        doomPlayer.items = [];
+        doomPlayer.seenIds.clear();
+        doomPlayer.index = -1;
+        doomPlayer.active = true;
+
+        let startIdx = 0;
+        if (source === 'collection' && state.activeCollection?.videos?.length) {
+          doomPlayer.items = state.activeCollection.videos;
+          startIdx = Math.max(0, state.currentIndex >= 0 ? state.currentIndex : (state.activeCollection.lastIndex || 0));
+        } else {
+          await doomLoadMoreFeed();
+        }
+
+        if (doomPlayer.items.length === 0) {
+          doomPlayer.active = false;
+          throw new Error('No videos available for DoomScroll PiP');
+        }
+
+        await doomPlayIndex(startIdx);
+        await el.doomPipVideo.requestPictureInPicture();
+
+        if ('mediaSession' in navigator) {
+          try {
+            navigator.mediaSession.setActionHandler('nexttrack', () => doomStep(1));
+            navigator.mediaSession.setActionHandler('previoustrack', () => doomStep(-1));
+          } catch {}
+        }
+
+        // Attach Win32 helper to Chromium's native PiP HWND for Opacity, Click-Through Lock, Win+D immunity & Global Hotkeys!
+        const st = await apiFetch('/api/doomscroll/attach-native-pip', { method: 'POST' });
+        renderDoomState(st);
+        el.doomScrollDialog.close('launch');
+        showToast(t('doomLaunched'), 2500);
+      } catch (err) {
+        doomPlayer.active = false;
+        showToast(err.message, 4500);
+      } finally {
+        el.doomLaunchBtn.disabled = false;
+      }
+    });
+  }
+
+  if (el.doomCloseBtn) {
+    el.doomCloseBtn.addEventListener('click', async () => {
+      try {
+        await doomStopNativePip();
+        await apiFetch('/api/doomscroll/close', { method: 'POST' });
+        showToast(t('doomClosed'), 2000);
+      } catch {}
+    });
+  }
+
+  if (el.doomSourceSelect) {
+    el.doomSourceSelect.addEventListener('change', () => {
+      const source = el.doomSourceSelect.value;
+      if (el.doomRegionField) el.doomRegionField.hidden = source !== 'feed';
+      patchDoomConfig({ source, collectionId: state.activeCollection?.id || null });
+    });
+  }
+
+  if (el.doomRegionSelect) {
+    el.doomRegionSelect.addEventListener('change', () => {
+      patchDoomConfig({ region: el.doomRegionSelect.value });
+    });
+  }
+
+  if (el.doomOpacitySlider) {
+    el.doomOpacitySlider.addEventListener('input', () => {
+      const pct = Number(el.doomOpacitySlider.value);
+      if (el.doomOpacityValue) el.doomOpacityValue.textContent = `${pct}%`;
+      patchDoomConfig({ opacity: pct / 100 });
+    });
+  }
+
+  if (el.doomAutoScrollToggle) {
+    el.doomAutoScrollToggle.addEventListener('change', () => {
+      patchDoomConfig({ autoScroll: el.doomAutoScrollToggle.checked });
+    });
+  }
+
+  if (el.doomLockToggle) {
+    el.doomLockToggle.addEventListener('change', () => {
+      patchDoomConfig({ locked: el.doomLockToggle.checked });
+    });
+  }
+
+  // Interactive Global Hotkey Recorder
+  function keyEventToCombo(e) {
+    const key = e.key;
+    if (['Control', 'Alt', 'Shift', 'Meta'].includes(key)) return null;
+    const parts = [];
+    if (e.ctrlKey) parts.push('Ctrl');
+    if (e.altKey) parts.push('Alt');
+    if (e.shiftKey) parts.push('Shift');
+
+    let name = '';
+    if (key === ' ') name = 'Space';
+    else if (key.startsWith('Arrow')) name = key.slice(5);
+    else if (/^F([1-9]|1[0-2])$/i.test(key)) name = key.toUpperCase();
+    else if (/^[a-z0-9]$/i.test(key)) name = key.toUpperCase();
+    else if (['Enter', 'Tab', 'Backspace', 'Delete', 'Insert', 'Home', 'End', 'PageUp', 'PageDown'].includes(key)) name = key;
+    else return null;
+
+    // Require at least one modifier unless it's an F-key (to avoid hijacking normal typing!)
+    if (parts.length === 0 && !/^F([1-9]|1[0-2])$/.test(name)) return null;
+    parts.push(name);
+    return parts.join('+');
+  }
+
+  if (el.doomScrollDialog) {
+    let pendingModsCombo = '';
+
+    el.doomScrollDialog.addEventListener('click', (e) => {
+      const btn = e.target.closest('.hotkey-btn');
+      if (!btn || !btn.dataset.hk) return;
+      for (const b of el.doomScrollDialog.querySelectorAll('.hotkey-btn')) {
+        b.classList.remove('recording');
+      }
+      recordingHotkeyKey = btn.dataset.hk;
+      pendingModsCombo = '';
+      btn.classList.add('recording');
+      btn.textContent = t('hkPressKeys');
+    });
+
+    el.doomScrollDialog.addEventListener('keydown', (e) => {
+      if (!recordingHotkeyKey) return;
+      e.preventDefault();
+      e.stopPropagation();
+      if (e.key === 'Escape') {
+        recordingHotkeyKey = null;
+        pendingModsCombo = '';
+        for (const b of el.doomScrollDialog.querySelectorAll('.hotkey-btn')) b.classList.remove('recording');
+        renderDoomState(doomLatestState);
+        return;
+      }
+
+      // Allow modifier-only hold binds (e.g. Alt, Ctrl+Alt, Shift+Alt) for dragResize
+      if (recordingHotkeyKey === 'dragResize' && ['Control', 'Alt', 'Shift'].includes(e.key)) {
+        const mods = [];
+        if (e.ctrlKey) mods.push('Ctrl');
+        if (e.altKey) mods.push('Alt');
+        if (e.shiftKey) mods.push('Shift');
+        pendingModsCombo = mods.join('+');
+        return;
+      }
+
+      const combo = keyEventToCombo(e);
+      if (!combo) return;
+      const targetKey = recordingHotkeyKey;
+      recordingHotkeyKey = null;
+      pendingModsCombo = '';
+      for (const b of el.doomScrollDialog.querySelectorAll('.hotkey-btn')) b.classList.remove('recording');
+      patchDoomConfig({ hotkeys: { [targetKey]: combo } });
+    });
+
+    el.doomScrollDialog.addEventListener('keyup', (e) => {
+      if (recordingHotkeyKey !== 'dragResize' || !pendingModsCombo) return;
+      if (!e.ctrlKey && !e.altKey && !e.shiftKey) {
+        const combo = pendingModsCombo;
+        recordingHotkeyKey = null;
+        pendingModsCombo = '';
+        for (const b of el.doomScrollDialog.querySelectorAll('.hotkey-btn')) b.classList.remove('recording');
+        patchDoomConfig({ hotkeys: { dragResize: combo } });
+      }
+    });
+  }
+
+  // Subscribe to DoomScroll live state & global hotkey commands
+  try {
+    const doomEs = new EventSource('/api/doomscroll/events');
+    doomEs.addEventListener('state', (ev) => {
+      try {
+        const st = JSON.parse(ev.data);
+        renderDoomState(st);
+        if (el.doomPipVideo && doomPlayer.active) {
+          el.doomPipVideo.loop = !(st.config?.autoScroll ?? true);
+        }
+      } catch {}
+    });
+    doomEs.addEventListener('command', (ev) => {
+      if (!doomPlayer.active) return;
+      try {
+        const data = JSON.parse(ev.data);
+        if (data.command === 'next') doomStep(1);
+        else if (data.command === 'prev') doomStep(-1);
+        else if (data.command === 'like') doomToggleLike();
+        else if (data.command === 'playPause' && el.doomPipVideo) {
+          if (el.doomPipVideo.paused) el.doomPipVideo.play().catch(() => {});
+          else el.doomPipVideo.pause();
+        } else if (data.command === 'close') {
+          doomStopNativePip();
+        }
+      } catch {}
+    });
+  } catch {}
 
   if (el.imageLightboxDialog) {
     el.imageLightboxDialog.addEventListener('close', () => {

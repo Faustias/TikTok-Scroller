@@ -3,6 +3,10 @@ data/
 *.log
 cookies.txt
 
+# Rust / Tauri build artifacts
+pip-tauri/target/
+pip-tauri/Cargo.lock
+
 # Local Windows shortcuts with machine-specific paths
 *.lnk
 

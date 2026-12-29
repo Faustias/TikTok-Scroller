@@ -1,0 +1,394 @@
+'use strict';
+
+(() => {
+  const el = {
+    shell: document.getElementById('pipShell'),
+    video: document.getElementById('pipVideo'),
+    loading: document.getElementById('pipLoading'),
+    flash: document.getElementById('pipFlash'),
+    lockPill: document.getElementById('pipLockPill'),
+    sourceBadge: document.getElementById('pipSourceBadge'),
+    opacitySlider: document.getElementById('pipOpacitySlider'),
+    autoBtn: document.getElementById('pipAutoBtn'),
+    lockBtn: document.getElementById('pipLockBtn'),
+    closeBtn: document.getElementById('pipCloseBtn'),
+    author: document.getElementById('pipAuthor'),
+    caption: document.getElementById('pipCaption'),
+    prevBtn: document.getElementById('pipPrevBtn'),
+    playBtn: document.getElementById('pipPlayBtn'),
+    nextBtn: document.getElementById('pipNextBtn'),
+    likeBtn: document.getElementById('pipLikeBtn'),
+    muteBtn: document.getElementById('pipMuteBtn'),
+  };
+
+  const state = {
+    config: {
+      opacity: 0.9,
+      autoScroll: true,
+      source: 'feed',
+      collectionId: null,
+      region: 'US',
+    },
+    locked: false,
+    items: [],          // feed items OR collection videos
+    index: -1,
+    seenIds: new Set(),
+    fetchingFeed: false,
+    activeCollection: null,
+    loadReqId: 0,
+    wheelLockedUntil: 0,
+  };
+
+  // Report exact Chromium app-mode titlebar + side/bottom border insets (physical px) so Win32 clips ALL borders off cleanly
+  function reportTitlebarMetrics() {
+    const dpr = window.devicePixelRatio || 1;
+    const diffW = Math.max(0, (window.outerWidth || 0) - (window.innerWidth || 0));
+    const diffH = Math.max(0, (window.outerHeight || 0) - (window.innerHeight || 0));
+    const sideCropPx = Math.max(2, Math.round((diffW / 2) * dpr) + 1);
+    const bottomCropPx = sideCropPx;
+    const topCropPx = diffH > 8 && diffH < 120
+      ? Math.max(sideCropPx, Math.round((diffH - (diffW / 2)) * dpr) + 2)
+      : 0;
+    apiJson('/api/doomscroll/metrics', {
+      method: 'POST',
+      body: JSON.stringify({ topCropPx, sideCropPx, bottomCropPx }),
+    }).catch(() => {});
+  }
+  setTimeout(reportTitlebarMetrics, 250);
+  setTimeout(reportTitlebarMetrics, 900);
+  window.addEventListener('resize', () => setTimeout(reportTitlebarMetrics, 100));
+
+  // Restore saved volume/mute
+  const savedVol = Number(localStorage.getItem('tt_volume') ?? 0.7);
+  el.video.volume = Number.isFinite(savedVol) ? savedVol : 0.7;
+  el.video.muted = localStorage.getItem('tt_muted') === '1';
+  updateMuteBtn();
+
+  let flashTimer = null;
+  function flash(text) {
+    el.flash.textContent = text;
+    el.flash.classList.add('show');
+    clearTimeout(flashTimer);
+    flashTimer = setTimeout(() => el.flash.classList.remove('show'), 900);
+  }
+
+  function updateMuteBtn() {
+    el.muteBtn.textContent = (el.video.muted || el.video.volume === 0) ? '🔇' : '🔊';
+  }
+
+  function updatePlayBtn() {
+    el.playBtn.textContent = el.video.paused ? '▶' : '❚❚';
+  }
+
+  function updateLikeBtn(liked) {
+    el.likeBtn.setAttribute('aria-pressed', liked ? 'true' : 'false');
+  }
+
+  function applyLockUI(locked) {
+    state.locked = Boolean(locked);
+    el.shell.classList.toggle('is-locked', state.locked);
+    el.lockPill.hidden = !state.locked;
+    el.lockBtn.textContent = state.locked ? '🔒' : '🔓';
+  }
+
+  async function apiJson(url, options = {}) {
+    const res = await fetch(url, {
+      headers: { 'Content-Type': 'application/json', ...(options.headers || {}) },
+      ...options,
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+    return data;
+  }
+
+  // -------------------------------------------------------------------------
+  // Feed & Collection Loaders
+  // -------------------------------------------------------------------------
+  async function loadMoreFeed() {
+    if (state.fetchingFeed) return;
+    state.fetchingFeed = true;
+    try {
+      const data = await apiJson(`/api/doomscroll/feed?region=${encodeURIComponent(state.config.region || 'US')}&count=12`);
+      const fresh = Array.isArray(data.items) ? data.items : [];
+      for (const it of fresh) {
+        if (!state.seenIds.has(it.id)) {
+          state.seenIds.add(it.id);
+          state.items.push(it);
+        }
+      }
+    } catch (err) {
+      flash('Feed error');
+    } finally {
+      state.fetchingFeed = false;
+    }
+  }
+
+  async function initSource() {
+    state.items = [];
+    state.seenIds.clear();
+    state.index = -1;
+    state.activeCollection = null;
+
+    if (state.config.source === 'collection' && state.config.collectionId) {
+      try {
+        const data = await apiJson(`/api/collections/${encodeURIComponent(state.config.collectionId)}`);
+        state.activeCollection = data.collection;
+        state.items = data.collection.videos || [];
+        el.sourceBadge.textContent = data.collection.title || 'Collection';
+        const startIdx = Math.min(data.collection.lastIndex || 0, Math.max(0, state.items.length - 1));
+        if (state.items.length > 0) {
+          await playAt(startIdx);
+        }
+        return;
+      } catch {
+        // Fallback to For You feed if collection missing
+      }
+    }
+
+    el.sourceBadge.textContent = `For You (${state.config.region || 'US'})`;
+    el.loading.hidden = false;
+    await loadMoreFeed();
+    if (state.items.length > 0) {
+      await playAt(0);
+    } else {
+      el.loading.hidden = true;
+      flash('No feed videos');
+    }
+  }
+
+  async function playAt(idx) {
+    if (idx < 0 || idx >= state.items.length) return;
+    const reqId = ++state.loadReqId;
+    state.index = idx;
+    const item = state.items[idx];
+
+    el.loading.hidden = false;
+    el.author.textContent = item.author ? `@${item.author}` : (item.authorName || '@tiktok');
+    el.caption.textContent = item.title || item.description || '';
+    updateLikeBtn(Boolean(item.liked));
+
+    // Abort previous video immediately to keep RAM flat
+    el.video.pause();
+    el.video.removeAttribute('src');
+    el.video.load();
+
+    // Prefetch more feed items when near the end
+    if (state.config.source === 'feed' && state.items.length - idx <= 3) {
+      loadMoreFeed();
+    }
+
+    let streamUrl = item.streamUrl || '';
+    if (!streamUrl && state.activeCollection) {
+      try {
+        const res = await apiJson(`/api/collections/${encodeURIComponent(state.activeCollection.id)}/video/${idx}`);
+        if (reqId !== state.loadReqId) return;
+        if (res.type === 'photo') {
+          // Skip photo posts in pure video PiP or advance automatically
+          flash('Photo post → skipping');
+          setTimeout(() => step(1), 400);
+          return;
+        }
+        streamUrl = res.streamUrl;
+        if (res.meta) {
+          if (res.meta.author) el.author.textContent = `@${res.meta.author}`;
+          if (res.meta.description || res.meta.title) el.caption.textContent = res.meta.description || res.meta.title;
+        }
+      } catch {
+        if (reqId !== state.loadReqId) return;
+        flash('Unavailable → next');
+        setTimeout(() => step(1), 500);
+        return;
+      }
+    }
+
+    if (reqId !== state.loadReqId || !streamUrl) return;
+    el.video.src = streamUrl;
+    el.video.loop = !state.config.autoScroll;
+    el.video.play().catch(() => {
+      el.loading.hidden = true;
+      updatePlayBtn();
+    });
+  }
+
+  async function step(delta) {
+    const nextIdx = state.index + delta;
+    if (nextIdx < 0) {
+      flash('First video');
+      return;
+    }
+    if (nextIdx >= state.items.length) {
+      if (state.config.source === 'feed') {
+        el.loading.hidden = false;
+        await loadMoreFeed();
+        if (nextIdx < state.items.length) {
+          await playAt(nextIdx);
+        } else {
+          el.loading.hidden = true;
+          flash('Refreshing feed…');
+        }
+      } else {
+        flash('End of collection');
+      }
+      return;
+    }
+    await playAt(nextIdx);
+  }
+
+  function togglePlay() {
+    if (!el.video.src) return;
+    if (el.video.paused) {
+      el.video.play().catch(() => {});
+      flash('▶');
+    } else {
+      el.video.pause();
+      flash('❚❚');
+    }
+  }
+
+  async function toggleLike() {
+    const item = state.items[state.index];
+    if (!item) return;
+    try {
+      const res = await apiJson('/api/doomscroll/like', {
+        method: 'POST',
+        body: JSON.stringify({ video: item }),
+      });
+      item.liked = Boolean(res.liked);
+      updateLikeBtn(item.liked);
+      flash(item.liked ? '♥ Liked' : '♡ Unliked');
+    } catch {
+      flash('Like failed');
+    }
+  }
+
+  // -------------------------------------------------------------------------
+  // Video & Local UI Events
+  // -------------------------------------------------------------------------
+  el.video.addEventListener('playing', () => {
+    el.loading.hidden = true;
+    updatePlayBtn();
+  });
+  el.video.addEventListener('canplay', () => {
+    el.loading.hidden = true;
+  });
+  el.video.addEventListener('pause', updatePlayBtn);
+  el.video.addEventListener('ended', () => {
+    if (state.config.autoScroll) {
+      step(1);
+    }
+  });
+  el.video.addEventListener('error', () => {
+    if (!el.video.getAttribute('src')) return;
+    flash('Stream error → next');
+    setTimeout(() => step(1), 600);
+  });
+
+  let downX = 0;
+  let downY = 0;
+  el.video.addEventListener('pointerdown', (e) => {
+    downX = e.clientX;
+    downY = e.clientY;
+  });
+  el.video.addEventListener('click', (e) => {
+    if (Math.abs(e.clientX - downX) >= 6 || Math.abs(e.clientY - downY) >= 6) return;
+    togglePlay();
+  });
+  el.playBtn.addEventListener('click', togglePlay);
+  el.prevBtn.addEventListener('click', () => step(-1));
+  el.nextBtn.addEventListener('click', () => step(1));
+  el.likeBtn.addEventListener('click', toggleLike);
+
+  el.muteBtn.addEventListener('click', () => {
+    el.video.muted = !el.video.muted;
+    localStorage.setItem('tt_muted', el.video.muted ? '1' : '0');
+    updateMuteBtn();
+  });
+
+  el.autoBtn.addEventListener('click', async () => {
+    const nextVal = !state.config.autoScroll;
+    await apiJson('/api/doomscroll/config', {
+      method: 'PATCH',
+      body: JSON.stringify({ autoScroll: nextVal }),
+    }).catch(() => {});
+  });
+
+  el.lockBtn.addEventListener('click', async () => {
+    await apiJson('/api/doomscroll/command', {
+      method: 'POST',
+      body: JSON.stringify({ command: 'toggleLock' }),
+    }).catch(() => {});
+  });
+
+  if (el.closeBtn) {
+    el.closeBtn.addEventListener('click', async () => {
+      await apiJson('/api/doomscroll/close', { method: 'POST' }).catch(() => {});
+      window.close();
+    });
+  }
+
+  el.opacitySlider.addEventListener('input', () => {
+    const val = Number(el.opacitySlider.value);
+    apiJson('/api/doomscroll/config', {
+      method: 'PATCH',
+      body: JSON.stringify({ opacity: val }),
+    }).catch(() => {});
+  });
+
+  el.shell.addEventListener('wheel', (e) => {
+    if (state.locked || Math.abs(e.deltaY) < 12) return;
+    e.preventDefault();
+    const now = Date.now();
+    if (now < state.wheelLockedUntil) return;
+    state.wheelLockedUntil = now + 260;
+    step(e.deltaY > 0 ? 1 : -1);
+  }, { passive: false });
+
+  // -------------------------------------------------------------------------
+  // SSE Sync with Server & Global Win32 Hotkeys
+  // -------------------------------------------------------------------------
+  let initialized = false;
+  const es = new EventSource('/api/doomscroll/events');
+
+  es.addEventListener('state', (ev) => {
+    const data = JSON.parse(ev.data);
+    const prevSource = state.config.source;
+    const prevCol = state.config.collectionId;
+    const prevRegion = state.config.region;
+
+    state.config = { ...state.config, ...(data.config || {}) };
+    el.opacitySlider.value = String(state.config.opacity ?? 0.9);
+    el.autoBtn.setAttribute('aria-pressed', state.config.autoScroll ? 'true' : 'false');
+    el.video.loop = !state.config.autoScroll;
+    applyLockUI(data.locked);
+
+    if (!initialized || prevSource !== state.config.source || prevCol !== state.config.collectionId || prevRegion !== state.config.region) {
+      initialized = true;
+      initSource();
+    }
+  });
+
+  es.addEventListener('command', (ev) => {
+    const data = JSON.parse(ev.data);
+    switch (data.command) {
+      case 'next':
+        step(1);
+        break;
+      case 'prev':
+        step(-1);
+        break;
+      case 'like':
+        toggleLike();
+        break;
+      case 'playPause':
+        togglePlay();
+        break;
+      case 'toggleLock':
+        applyLockUI(data.locked);
+        flash(data.locked ? '🔒 Locked' : '🔓 Unlocked');
+        break;
+      case 'close':
+        window.close();
+        break;
+    }
+  });
+})();

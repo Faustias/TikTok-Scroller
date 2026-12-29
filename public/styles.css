@@ -1105,6 +1105,171 @@ body.is-resizing-player * {
   color: #fff;
 }
 
+.doom-topbar-btn {
+  height: 34px;
+  padding: 0 11px;
+  color: var(--text-primary);
+  font-size: 12px;
+  border-radius: var(--radius-sm);
+}
+
+.doom-topbar-btn:hover {
+  background: var(--bg-surface-hover);
+  border-color: var(--border-strong);
+}
+
+.doom-topbar-btn.is-active {
+  border-color: rgba(37, 244, 238, 0.65);
+  color: var(--accent-cyan);
+  background: rgba(37, 244, 238, 0.12);
+}
+
+/* DoomScroll Settings Modal */
+.doom-modal-body {
+  gap: 14px;
+}
+
+.doom-status-card,
+.doom-account-card {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 14px;
+  border-radius: var(--radius-md);
+  background: var(--bg-surface);
+  border: 1px solid var(--border);
+}
+
+.doom-account-info {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.doom-account-title {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.doom-account-sub {
+  font-size: 11.5px;
+  color: var(--text-secondary);
+}
+
+.doom-status-info {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-weight: 600;
+  font-size: 13px;
+}
+
+.doom-status-dot {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: var(--text-muted);
+}
+
+.doom-status-dot.running {
+  background: #22c55e;
+  box-shadow: 0 0 8px rgba(34, 197, 94, 0.6);
+}
+
+.doom-status-dot.locked {
+  background: var(--accent);
+  box-shadow: 0 0 8px rgba(254, 44, 85, 0.6);
+}
+
+.doom-status-actions {
+  display: flex;
+  gap: 6px;
+}
+
+.doom-slider-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+
+.doom-toggles {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.doom-toggle-row {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  font-size: 13px;
+  color: var(--text-primary);
+  cursor: pointer;
+}
+
+.doom-toggle-row input[type="checkbox"] {
+  accent-color: var(--accent);
+  width: 15px;
+  height: 15px;
+}
+
+.doom-hotkeys-section {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--border);
+}
+
+.doom-hotkeys-title {
+  font-size: 12px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--text-secondary);
+}
+
+.doom-hotkeys-grid {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.hotkey-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  font-size: 12.5px;
+}
+
+.hotkey-btn {
+  min-width: 138px;
+  padding: 5px 10px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-strong);
+  background: var(--bg-root);
+  color: var(--text-primary);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  text-align: center;
+  transition: border-color 0.15s, background 0.15s;
+}
+
+.hotkey-btn:hover {
+  border-color: var(--accent);
+}
+
+.hotkey-btn.recording {
+  border-color: var(--accent-cyan);
+  background: rgba(37, 244, 238, 0.12);
+  color: var(--accent-cyan);
+}
+
 /* Native <dialog> Modals (Modern Web Guidance compliant) */
 dialog:modal {
   overscroll-behavior: contain;
@@ -1636,6 +1801,16 @@ kbd {
 
 @keyframes spin {
   to { transform: rotate(360deg); }
+}
+
+.sr-pip-video {
+  position: fixed;
+  left: -9999px;
+  bottom: 0;
+  width: 2px;
+  height: 2px;
+  opacity: 0.001;
+  pointer-events: none;
 }
 
 .toast {

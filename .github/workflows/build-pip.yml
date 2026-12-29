@@ -1,0 +1,24 @@
+name: Build Rust Tauri PiP (Windows)
+
+on:
+  push:
+    branches: [ main ]
+    paths:
+      - 'pip-tauri/**'
+      - '.github/workflows/build-pip.yml'
+  workflow_dispatch:
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Build tt-doomscroll-pip.exe
+        working-directory: pip-tauri
+        run: cargo build --release
+      - name: Upload tt-doomscroll-pip.exe artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: tt-doomscroll-pip-windows-x64
+          path: pip-tauri/target/release/tt-doomscroll-pip.exe

@@ -1,0 +1,53 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>TT DoomScroll PiP</title>
+  <link rel="icon" type="image/png" href="/icon.png">
+  <link rel="stylesheet" href="/pip.css">
+</head>
+<body>
+  <div class="pip-shell" id="pipShell">
+    <video id="pipVideo" class="pip-video" playsinline preload="auto"></video>
+
+    <div class="pip-loading" id="pipLoading" hidden>
+      <div class="pip-spinner"></div>
+    </div>
+
+    <!-- Center feedback flash (visible even when Locked) -->
+    <div class="pip-flash" id="pipFlash" aria-live="polite"></div>
+
+    <!-- Tiny corner lock indicator (fades softly when locked) -->
+    <div class="pip-lock-pill" id="pipLockPill" hidden>🔒 LOCKED</div>
+
+    <!-- Top Hover Bar (hidden when locked) -->
+    <div class="pip-hud pip-hud-top" id="pipHudTop">
+      <span class="pip-source-badge" id="pipSourceBadge">For You</span>
+      <div class="pip-top-controls">
+        <input type="range" id="pipOpacitySlider" class="pip-opacity-slider" min="0.2" max="1" step="0.05" value="0.9" title="Opacity">
+        <button type="button" class="pip-chip" id="pipAutoBtn" title="Auto-scroll" aria-pressed="true">Auto</button>
+        <button type="button" class="pip-chip" id="pipLockBtn" title="Lock click-through">🔓</button>
+        <button type="button" class="pip-chip pip-close-chip" id="pipCloseBtn" title="Close PiP">✕</button>
+      </div>
+    </div>
+
+    <!-- Bottom Hover Bar (hidden when locked) -->
+    <div class="pip-hud pip-hud-bottom" id="pipHudBottom">
+      <div class="pip-meta">
+        <div class="pip-author" id="pipAuthor">@tiktok</div>
+        <div class="pip-caption" id="pipCaption"></div>
+      </div>
+      <div class="pip-controls">
+        <button type="button" class="pip-btn" id="pipPrevBtn" title="Previous">▲</button>
+        <button type="button" class="pip-btn" id="pipPlayBtn" title="Play / Pause">❚❚</button>
+        <button type="button" class="pip-btn" id="pipNextBtn" title="Next">▼</button>
+        <button type="button" class="pip-btn pip-like-btn" id="pipLikeBtn" title="Like" aria-pressed="false">♥</button>
+        <button type="button" class="pip-btn" id="pipMuteBtn" title="Mute">🔊</button>
+      </div>
+    </div>
+  </div>
+
+  <script src="/pip.js"></script>
+</body>
+</html>

@@ -30,7 +30,24 @@ fs.mkdirSync(DATA_DIR, { recursive: true });
 // ---------------------------------------------------------------------------
 // Persistent Store (Atomic JSON)
 // ---------------------------------------------------------------------------
-let store = { collections: [] };
+const DEFAULT_DOOMSCROLL_CONFIG = {
+  engine: 'native-pip', // 'native-pip' | 'tauri-rust'
+  opacity: 0.9,
+  autoScroll: true,
+  source: 'feed',
+  collectionId: null,
+  region: 'US',
+  hotkeys: {
+    next: 'Ctrl+Alt+Down',
+    prev: 'Ctrl+Alt+Up',
+    like: 'Ctrl+Alt+K',
+    lock: 'Ctrl+Alt+L',
+    playPause: 'Ctrl+Alt+Space',
+    dragResize: 'Ctrl+Alt',
+  },
+};
+
+let store = { collections: [], doomscroll: { ...DEFAULT_DOOMSCROLL_CONFIG, hotkeys: { ...DEFAULT_DOOMSCROLL_CONFIG.hotkeys } } };
 
 function loadStore() {
   try {
@@ -38,7 +55,17 @@ function loadStore() {
       const raw = fs.readFileSync(STORE_PATH, 'utf8');
       const parsed = JSON.parse(raw);
       if (parsed && Array.isArray(parsed.collections)) {
-        store = parsed;
+        store.collections = parsed.collections;
+      }
+      if (parsed && parsed.doomscroll && typeof parsed.doomscroll === 'object') {
+        store.doomscroll = {
+          ...DEFAULT_DOOMSCROLL_CONFIG,
+          ...parsed.doomscroll,
+          hotkeys: {
+            ...DEFAULT_DOOMSCROLL_CONFIG.hotkeys,
+            ...(parsed.doomscroll.hotkeys || {}),
+          },
+        };
       }
     }
   } catch (err) {
@@ -793,11 +820,56 @@ function fetchJsonUrl(targetUrl, redirectsLeft = 4) {
 async function getToolsStatus() {
   const verRes = await runCmd('yt-dlp', ['--version']);
   const ytdlpVersion = verRes.code === 0 ? (verRes.stdout || '').trim().split(/\r?\n/)[0] : null;
+  const cargoRes = await runCmd('cargo', ['--version']);
+  const cargoInstalled = cargoRes.code === 0;
   return {
     appVersion: getAppVersion(),
     nodeVersion: process.version,
     ytdlpVersion,
+    tauriPipInstalled: Boolean(findTauriPipExe()),
+    cargoInstalled,
     repoUrl: GITHUB_URL,
+  };
+}
+
+async function installOrUpdateTauriPip() {
+  const destExe = path.join(ROOT_DIR, 'pip-tauri', 'tt-doomscroll-pip.exe');
+  fs.mkdirSync(path.dirname(destExe), { recursive: true });
+
+  // 1. Try downloading pre-built tt-doomscroll-pip.exe from latest GitHub Release
+  try {
+    const rel = await fetchJsonUrl(`https://api.github.com/repos/${GITHUB_REPO}/releases/latest`);
+    const assets = Array.isArray(rel?.assets) ? rel.assets : [];
+    const exeAsset = assets.find((a) => /tt-doomscroll-pip.*\.exe$/i.test(String(a.name || '')));
+    if (exeAsset && exeAsset.browser_download_url) {
+      const psDl = `Invoke-WebRequest -UseBasicParsing -Uri '${String(exeAsset.browser_download_url).replace(/'/g, "''")}' -OutFile '${destExe.replace(/'/g, "''")}'`;
+      const dlRes = await runCmd('powershell', ['-NoProfile', '-Command', psDl]);
+      if (dlRes.code === 0 && fs.existsSync(destExe)) {
+        broadcastDoom('state', getDoomPublicState());
+        return { ok: true, method: 'release', path: destExe };
+      }
+    }
+  } catch {
+    // No release asset yet, try local cargo build
+  }
+
+  // 2. Fallback: build locally if Rust (cargo) is installed
+  const cargoCheck = await runCmd('cargo', ['--version']);
+  if (cargoCheck.code === 0) {
+    const buildRes = await runCmd('cargo', ['build', '--release'], { cwd: path.join(ROOT_DIR, 'pip-tauri') });
+    if (buildRes.code === 0 && findTauriPipExe()) {
+      broadcastDoom('state', getDoomPublicState());
+      return { ok: true, method: 'cargo', path: findTauriPipExe() };
+    }
+    return {
+      ok: false,
+      error: (buildRes.stderr || buildRes.stdout || 'cargo build failed').trim().split(/\r?\n/).slice(-3).join(' | '),
+    };
+  }
+
+  return {
+    ok: false,
+    error: 'Pre-built tt-doomscroll-pip.exe not found in GitHub Releases and Rust (cargo) is not installed locally. Download it from GitHub Actions or install Rust from rustup.rs.',
   };
 }
 
@@ -1152,6 +1224,254 @@ async function fetchVideoComments(video, cursor = 0, count = 20) {
 }
 
 // ---------------------------------------------------------------------------
+// DoomScroll PiP Runtime State & Win32 Helper Manager
+// ---------------------------------------------------------------------------
+const doomState = {
+  running: false,
+  locked: false,
+  closeRequested: false,
+  topCropPx: 0,
+  sideCropPx: 0,
+  bottomCropPx: 0,
+  helperProc: null,
+  clients: new Set(),
+};
+
+function findTauriPipExe() {
+  const candidates = [
+    path.join(ROOT_DIR, 'pip-tauri', 'tt-doomscroll-pip.exe'),
+    path.join(ROOT_DIR, 'pip-tauri', 'target', 'release', 'tt-doomscroll-pip.exe'),
+    path.join(ROOT_DIR, 'tt-doomscroll-pip.exe'),
+  ];
+  for (const p of candidates) {
+    if (fs.existsSync(p)) return p;
+  }
+  return '';
+}
+
+function getDoomPublicState() {
+  return {
+    running: doomState.running,
+    locked: doomState.locked,
+    closeRequested: doomState.closeRequested,
+    topCropPx: doomState.topCropPx,
+    sideCropPx: doomState.sideCropPx,
+    bottomCropPx: doomState.bottomCropPx,
+    tauriPipBuilt: Boolean(findTauriPipExe()),
+    config: store.doomscroll,
+  };
+}
+
+function broadcastDoom(event, payload) {
+  const frame = `event: ${event}\ndata: ${JSON.stringify(payload)}\n\n`;
+  for (const res of doomState.clients) {
+    try { res.write(frame); } catch {}
+  }
+}
+
+function findChromiumBrowser() {
+  const candidates = [
+    path.join(process.env['ProgramFiles(x86)'] || 'C:\\Program Files (x86)', 'Microsoft\\Edge\\Application\\msedge.exe'),
+    path.join(process.env.ProgramFiles || 'C:\\Program Files', 'Microsoft\\Edge\\Application\\msedge.exe'),
+    path.join(process.env.ProgramFiles || 'C:\\Program Files', 'Google\\Chrome\\Application\\chrome.exe'),
+    path.join(process.env['ProgramFiles(x86)'] || 'C:\\Program Files (x86)', 'Google\\Chrome\\Application\\chrome.exe'),
+    path.join(process.env.LOCALAPPDATA || '', 'Google\\Chrome\\Application\\chrome.exe'),
+  ];
+  for (const p of candidates) {
+    if (p && fs.existsSync(p)) return p;
+  }
+  return '';
+}
+
+function launchTauriPip() {
+  const exePath = findTauriPipExe();
+  if (!exePath) {
+    return {
+      ok: false,
+      error: 'tt-doomscroll-pip.exe is not built yet. Run pip-tauri/Build-TauriPiP.bat or download it from GitHub Actions.',
+    };
+  }
+  if (doomState.running && doomState.helperProc && !doomState.helperProc.killed) {
+    doomState.closeRequested = false;
+    broadcastDoom('state', getDoomPublicState());
+    return { ok: true, alreadyRunning: true, ...getDoomPublicState() };
+  }
+
+  const isTikTokLive = store.doomscroll.source === 'tiktok-live';
+  const targetUrl = isTikTokLive ? 'https://www.tiktok.com/foryou' : `http://${HOST}:${PORT}/pip.html`;
+
+  doomState.running = true;
+  doomState.locked = false;
+  doomState.closeRequested = false;
+
+  const proc = spawn(exePath, [], {
+    windowsHide: false,
+    cwd: path.dirname(exePath),
+    env: {
+      ...process.env,
+      TT_PORT: String(PORT),
+      TT_PIP_URL: targetUrl,
+    },
+  });
+  doomState.helperProc = proc;
+
+  proc.on('close', () => {
+    if (doomState.helperProc === proc) {
+      doomState.helperProc = null;
+      doomState.running = false;
+      doomState.locked = false;
+      doomState.closeRequested = false;
+      broadcastDoom('state', getDoomPublicState());
+    }
+  });
+
+  broadcastDoom('state', getDoomPublicState());
+  return { ok: true, ...getDoomPublicState() };
+}
+
+function attachNativePipHelper() {
+  if (doomState.running && doomState.helperProc && !doomState.helperProc.killed) {
+    doomState.closeRequested = false;
+    broadcastDoom('state', getDoomPublicState());
+    return { ok: true, alreadyRunning: true, ...getDoomPublicState() };
+  }
+
+  const helperScript = path.join(ROOT_DIR, 'doomscroll-win32.ps1');
+  doomState.running = true;
+  doomState.locked = false;
+  doomState.closeRequested = false;
+
+  const proc = spawn('powershell', [
+    '-NoProfile',
+    '-ExecutionPolicy', 'Bypass',
+    '-File', helperScript,
+    '-Port', String(PORT),
+    '-NativePip',
+  ], {
+    windowsHide: true,
+    cwd: ROOT_DIR,
+  });
+  doomState.helperProc = proc;
+
+  proc.on('close', () => {
+    if (doomState.helperProc === proc) {
+      doomState.helperProc = null;
+      doomState.running = false;
+      doomState.locked = false;
+      doomState.closeRequested = false;
+      broadcastDoom('state', getDoomPublicState());
+    }
+  });
+
+  broadcastDoom('state', getDoomPublicState());
+  return { ok: true, ...getDoomPublicState() };
+}
+
+function launchDoomScrollPip() {
+  if (doomState.running && doomState.helperProc && !doomState.helperProc.killed) {
+    doomState.closeRequested = false;
+    broadcastDoom('state', getDoomPublicState());
+    return { ok: true, alreadyRunning: true, ...getDoomPublicState() };
+  }
+
+  const helperScript = path.join(ROOT_DIR, 'doomscroll-win32.ps1');
+  const browserPath = findChromiumBrowser();
+  const profileDir = path.join(DATA_DIR, 'pip-profile');
+  fs.mkdirSync(profileDir, { recursive: true });
+
+  doomState.running = true;
+  doomState.locked = false;
+  doomState.closeRequested = false;
+
+  const isTikTokLive = store.doomscroll.source === 'tiktok-live';
+  const targetUrl = isTikTokLive ? 'https://www.tiktok.com/foryou' : `http://${HOST}:${PORT}/pip.html`;
+  const titleHint = isTikTokLive ? 'TikTok' : 'TT DoomScroll PiP';
+
+  const psArgs = [
+    '-NoProfile',
+    '-ExecutionPolicy', 'Bypass',
+    '-File', helperScript,
+    '-Port', String(PORT),
+    '-BrowserPath', browserPath,
+    '-ProfileDir', profileDir,
+    '-TargetUrl', targetUrl,
+    '-WindowTitleHint', titleHint,
+  ];
+
+  const proc = spawn('powershell', psArgs, {
+    windowsHide: true,
+    cwd: ROOT_DIR,
+  });
+  doomState.helperProc = proc;
+
+  proc.on('close', () => {
+    if (doomState.helperProc === proc) {
+      doomState.helperProc = null;
+      doomState.running = false;
+      doomState.locked = false;
+      doomState.closeRequested = false;
+      broadcastDoom('state', getDoomPublicState());
+    }
+  });
+
+  broadcastDoom('state', getDoomPublicState());
+  return { ok: true, ...getDoomPublicState() };
+}
+
+async function fetchDoomFeed(region = 'US', count = 12) {
+  const safeRegion = /^[A-Z]{2}$/i.test(String(region || '')) ? String(region).toUpperCase() : 'US';
+  const safeCount = Math.min(20, Math.max(4, Number(count) || 12));
+  const apiUrl = `https://www.tikwm.com/api/feed/list?region=${encodeURIComponent(safeRegion)}&count=${safeCount}`;
+  const res = await fetchJsonUrl(apiUrl);
+  const rawList = Array.isArray(res?.data) ? res.data : [];
+
+  const likedCol = store.collections.find((c) => c.url === 'doomscroll://likes');
+  const likedIds = new Set((likedCol?.videos || []).map((v) => v.id));
+
+  const items = [];
+  for (const it of rawList) {
+    const id = String(it.video_id || it.aweme_id || '').trim();
+    const playUrl = typeof it.play === 'string' && /^https?:\/\//i.test(it.play) ? it.play : '';
+    // Skip photo-only / zero-duration entries so DoomScroll PiP plays real videos cleanly
+    if (!id || !playUrl || (Array.isArray(it.images) && it.images.length > 0) || !it.duration) continue;
+
+    const author = String(it.author?.unique_id || '').replace(/^@/, '');
+    const webpageUrl = `https://www.tiktok.com/@${author || 'user'}/video/${id}`;
+    const thumb = typeof it.cover === 'string' && /^https?:\/\//i.test(it.cover) ? it.cover : '';
+
+    // Cache direct MP4 stream for /api/doomscroll/stream/:id
+    if (streamCache.size > 200) {
+      const oldestKey = streamCache.keys().next().value;
+      if (oldestKey) streamCache.delete(oldestKey);
+    }
+    streamCache.set(`feed::${id}`, {
+      url: playUrl,
+      headers: {
+        'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
+        'Referer': 'https://www.tiktok.com/',
+      },
+      expiresAt: Date.now() + STREAM_TTL_MS,
+    });
+
+    items.push({
+      id,
+      url: webpageUrl,
+      streamUrl: `/api/doomscroll/stream/${encodeURIComponent(id)}`,
+      title: String(it.title || '').trim(),
+      description: String(it.title || '').trim(),
+      author,
+      authorName: String(it.author?.nickname || author || 'TikTok'),
+      duration: Number.isFinite(it.duration) ? Math.round(it.duration) : null,
+      thumbnail: thumb,
+      likeCount: Number.isFinite(it.digg_count) ? it.digg_count : null,
+      viewCount: Number.isFinite(it.play_count) ? it.play_count : null,
+      liked: likedIds.has(id),
+    });
+  }
+  return items;
+}
+
+// ---------------------------------------------------------------------------
 // API Router
 // ---------------------------------------------------------------------------
 const server = http.createServer(async (req, res) => {
@@ -1237,6 +1557,233 @@ const server = http.createServer(async (req, res) => {
       return sendJson(res, 200, { ok: true, collections: store.collections.length, version: getAppVersion() });
     }
 
+    // TikTok Account Login (opens real browser window with persistent data/pip-profile)
+    if (req.method === 'GET' && pathname === '/api/tiktok/account') {
+      const profileDir = path.join(DATA_DIR, 'pip-profile');
+      const cookieDb = path.join(profileDir, 'Default', 'Network', 'Cookies');
+      const cookieDbAlt = path.join(profileDir, 'Default', 'Cookies');
+      const hasSession = fs.existsSync(cookieDb) || fs.existsSync(cookieDbAlt);
+      return sendJson(res, 200, { ok: true, hasSession });
+    }
+
+    if (req.method === 'POST' && pathname === '/api/tiktok/login') {
+      const browserPath = findChromiumBrowser();
+      if (!browserPath) {
+        return sendJson(res, 500, { error: 'Microsoft Edge or Google Chrome not found.' });
+      }
+      const profileDir = path.join(DATA_DIR, 'pip-profile');
+      fs.mkdirSync(profileDir, { recursive: true });
+      spawn(browserPath, [
+        '--app=https://www.tiktok.com/login',
+        '--window-size=480,720',
+        `--user-data-dir=${profileDir}`,
+        '--no-first-run',
+        '--no-default-browser-check',
+        '--new-window',
+      ], { detached: true, stdio: 'ignore' }).unref();
+      return sendJson(res, 200, { ok: true });
+    }
+
+    if (req.method === 'POST' && pathname === '/api/tiktok/logout') {
+      if (doomState.running) {
+        doomState.closeRequested = true;
+        broadcastDoom('command', { command: 'close' });
+      }
+      const profileDir = path.join(DATA_DIR, 'pip-profile');
+      try {
+        fs.rmSync(profileDir, { recursive: true, force: true });
+      } catch {}
+      return sendJson(res, 200, { ok: true, hasSession: false });
+    }
+
+    // DoomScroll PiP state & config
+    if (req.method === 'GET' && pathname === '/api/doomscroll/state') {
+      return sendJson(res, 200, getDoomPublicState());
+    }
+
+    if (req.method === 'PATCH' && pathname === '/api/doomscroll/config') {
+      const body = await readJsonBody(req);
+      const cfg = store.doomscroll;
+      if (body.engine === 'native-pip' || body.engine === 'tauri-rust') {
+        cfg.engine = body.engine;
+      }
+      if (Number.isFinite(Number(body.opacity))) {
+        cfg.opacity = Math.min(1, Math.max(0.15, Number(body.opacity)));
+      }
+      if (typeof body.autoScroll === 'boolean') {
+        cfg.autoScroll = body.autoScroll;
+      }
+      if (body.source === 'feed' || body.source === 'collection' || body.source === 'tiktok-live') {
+        cfg.source = body.source;
+      }
+      if (typeof body.collectionId === 'string' || body.collectionId === null) {
+        cfg.collectionId = body.collectionId;
+      }
+      if (typeof body.region === 'string' && /^[A-Z]{2}$/i.test(body.region.trim())) {
+        cfg.region = body.region.trim().toUpperCase();
+      }
+      if (body.hotkeys && typeof body.hotkeys === 'object') {
+        for (const k of ['next', 'prev', 'like', 'lock', 'playPause', 'dragResize']) {
+          if (typeof body.hotkeys[k] === 'string') {
+            cfg.hotkeys[k] = body.hotkeys[k].trim();
+          }
+        }
+      }
+      if (typeof body.locked === 'boolean') {
+        doomState.locked = body.locked;
+      }
+      scheduleSave();
+      const pub = getDoomPublicState();
+      broadcastDoom('state', pub);
+      return sendJson(res, 200, pub);
+    }
+
+    if (req.method === 'POST' && pathname === '/api/doomscroll/launch-tauri') {
+      const result = launchTauriPip();
+      return sendJson(res, result.ok ? 200 : 400, result);
+    }
+
+    if (req.method === 'POST' && pathname === '/api/doomscroll/attach-native-pip') {
+      const result = attachNativePipHelper();
+      return sendJson(res, 200, result);
+    }
+
+    if (req.method === 'POST' && pathname === '/api/doomscroll/launch') {
+      const result = launchDoomScrollPip();
+      return sendJson(res, 200, result);
+    }
+
+    if (req.method === 'POST' && pathname === '/api/doomscroll/close') {
+      doomState.closeRequested = true;
+      doomState.running = false;
+      doomState.locked = false;
+      broadcastDoom('command', { command: 'close' });
+      broadcastDoom('state', getDoomPublicState());
+      // Ensure the dedicated pip-profile browser window and helper always close even if locked
+      spawn('powershell', [
+        '-NoProfile', '-Command',
+        "Get-CimInstance Win32_Process | Where-Object { ($_.Name -in @('msedge.exe','chrome.exe') -and $_.CommandLine -like '*pip-profile*') -or ($_.Name -eq 'powershell.exe' -and $_.CommandLine -like '*doomscroll-win32*') -or ($_.Name -eq 'tt-doomscroll-pip.exe') } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }",
+      ], { windowsHide: true, detached: true, stdio: 'ignore' }).unref();
+      return sendJson(res, 200, { ok: true });
+    }
+
+    if (req.method === 'POST' && pathname === '/api/doomscroll/helper-exited') {
+      doomState.running = false;
+      doomState.locked = false;
+      doomState.closeRequested = false;
+      doomState.helperProc = null;
+      broadcastDoom('state', getDoomPublicState());
+      return sendJson(res, 200, { ok: true });
+    }
+
+    if (req.method === 'POST' && pathname === '/api/doomscroll/metrics') {
+      const body = await readJsonBody(req);
+      const crop = Math.round(Number(body.topCropPx) || 0);
+      const side = Math.round(Number(body.sideCropPx) || 0);
+      const bottom = Math.round(Number(body.bottomCropPx) || 0);
+      if (crop >= 0 && crop <= 120) doomState.topCropPx = crop;
+      if (side >= 0 && side <= 40) doomState.sideCropPx = side;
+      if (bottom >= 0 && bottom <= 40) doomState.bottomCropPx = bottom;
+      return sendJson(res, 200, { ok: true, topCropPx: doomState.topCropPx, sideCropPx: doomState.sideCropPx, bottomCropPx: doomState.bottomCropPx });
+    }
+
+    if (req.method === 'POST' && pathname === '/api/doomscroll/command') {
+      const body = await readJsonBody(req);
+      const command = String(body.command || '').trim();
+      if (!command) return sendJson(res, 400, { error: 'Missing command' });
+      if (command === 'toggleLock') {
+        doomState.locked = !doomState.locked;
+        broadcastDoom('state', getDoomPublicState());
+      }
+      broadcastDoom('command', { command, locked: doomState.locked });
+      return sendJson(res, 200, { ok: true, command, locked: doomState.locked });
+    }
+
+    if (req.method === 'GET' && pathname === '/api/doomscroll/events') {
+      res.writeHead(200, {
+        'Content-Type': 'text/event-stream; charset=utf-8',
+        'Cache-Control': 'no-cache',
+        'Connection': 'keep-alive',
+      });
+      res.write(`event: state\ndata: ${JSON.stringify(getDoomPublicState())}\n\n`);
+      doomState.clients.add(res);
+      req.on('close', () => {
+        doomState.clients.delete(res);
+      });
+      return;
+    }
+
+    if (req.method === 'GET' && pathname === '/api/doomscroll/feed') {
+      const region = urlObj.searchParams.get('region') || store.doomscroll.region || 'US';
+      const count = Number(urlObj.searchParams.get('count')) || 12;
+      try {
+        const items = await fetchDoomFeed(region, count);
+        return sendJson(res, 200, { ok: true, items, region });
+      } catch (err) {
+        return sendJson(res, 502, { error: err.message || 'Failed to fetch TikTok feed' });
+      }
+    }
+
+    const doomStreamMatch = pathname.match(/^\/api\/doomscroll\/stream\/([^/]+)$/);
+    if (req.method === 'GET' && doomStreamMatch) {
+      const vid = decodeURIComponent(doomStreamMatch[1]);
+      const cached = streamCache.get(`feed::${vid}`);
+      if (!cached || !cached.url) {
+        res.writeHead(404);
+        res.end('Feed stream expired or not found');
+        return;
+      }
+      return proxyUrl(cached.url, cached.headers, req, res);
+    }
+
+    if (req.method === 'POST' && pathname === '/api/doomscroll/like') {
+      const body = await readJsonBody(req);
+      const v = body.video;
+      if (!v || !v.id) {
+        return sendJson(res, 400, { error: 'Missing video data' });
+      }
+      let col = store.collections.find((c) => c.url === 'doomscroll://likes');
+      if (!col) {
+        col = {
+          id: 'col_' + crypto.randomBytes(6).toString('hex'),
+          url: 'doomscroll://likes',
+          title: 'DoomScroll Likes',
+          cookiesBrowser: 'none',
+          cookiesFile: null,
+          isManualList: true,
+          createdAt: Date.now(),
+          updatedAt: Date.now(),
+          lastIndex: 0,
+          videos: [],
+        };
+        store.collections.unshift(col);
+      }
+      const existingIdx = col.videos.findIndex((x) => x.id === String(v.id));
+      let liked = false;
+      if (existingIdx !== -1) {
+        col.videos.splice(existingIdx, 1);
+        liked = false;
+      } else {
+        col.videos.unshift({
+          id: String(v.id),
+          url: v.url || `https://www.tiktok.com/@${v.author || 'user'}/video/${v.id}`,
+          title: String(v.title || v.description || '').trim(),
+          description: String(v.description || v.title || '').trim(),
+          author: String(v.author || '').replace(/^@/, ''),
+          authorName: String(v.authorName || v.author || ''),
+          duration: Number.isFinite(v.duration) ? v.duration : null,
+          thumbnail: String(v.thumbnail || ''),
+          viewCount: Number.isFinite(v.viewCount) ? v.viewCount : null,
+          likeCount: Number.isFinite(v.likeCount) ? v.likeCount : null,
+          timestamp: Math.floor(Date.now() / 1000),
+        });
+        liked = true;
+      }
+      col.updatedAt = Date.now();
+      scheduleSave();
+      return sendJson(res, 200, { ok: true, liked, total: col.videos.length, collectionId: col.id });
+    }
+
     // Tools & app version status
     if (req.method === 'GET' && pathname === '/api/tools/status') {
       const status = await getToolsStatus();
@@ -1253,6 +1800,12 @@ const server = http.createServer(async (req, res) => {
     if (req.method === 'POST' && pathname === '/api/tools/nodejs') {
       const result = await installOrUpdateNodeJs();
       return sendJson(res, result.ok ? 200 : 500, result);
+    }
+
+    // Install / update Rust + Tauri DoomScroll PiP overlay
+    if (req.method === 'POST' && pathname === '/api/tools/tauri-pip') {
+      const result = await installOrUpdateTauriPip();
+      return sendJson(res, result.ok ? 200 : 400, result);
     }
 
     // Check GitHub for app updates

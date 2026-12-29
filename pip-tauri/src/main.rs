@@ -1,0 +1,438 @@
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
+use serde::Deserialize;
+use std::collections::HashMap;
+use std::env;
+use std::thread;
+use std::time::Duration;
+use tauri::Manager;
+
+#[derive(Debug, Deserialize, Default, Clone)]
+#[serde(rename_all = "camelCase")]
+struct HotkeysConfig {
+    next: Option<String>,
+    prev: Option<String>,
+    like: Option<String>,
+    lock: Option<String>,
+    play_pause: Option<String>,
+    drag_resize: Option<String>,
+}
+
+#[derive(Debug, Deserialize, Default, Clone)]
+#[serde(rename_all = "camelCase")]
+struct DoomConfig {
+    opacity: Option<f64>,
+    hotkeys: Option<HotkeysConfig>,
+}
+
+#[derive(Debug, Deserialize, Default, Clone)]
+#[serde(rename_all = "camelCase")]
+struct DoomState {
+    locked: Option<bool>,
+    close_requested: Option<bool>,
+    config: Option<DoomConfig>,
+}
+
+#[cfg(windows)]
+mod win {
+    use super::*;
+    use std::ffi::c_void;
+    use std::mem::size_of;
+    use windows_sys::Win32::Foundation::{HWND, POINT, RECT};
+    use windows_sys::Win32::Graphics::Dwm::{DwmSetWindowAttribute, DWMWA_WINDOW_CORNER_PREFERENCE};
+    use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
+        GetAsyncKeyState, RegisterHotKey, UnregisterHotKey, MOD_ALT, MOD_CONTROL, MOD_NOREPEAT,
+        MOD_SHIFT, MOD_WIN, VK_LBUTTON, VK_RBUTTON,
+    };
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        GetCursorPos, GetWindowLongPtrW, GetWindowRect, IsIconic, IsWindow, IsWindowVisible,
+        PeekMessageW, PostMessageW, SetLayeredWindowAttributes, SetWindowLongPtrW, SetWindowPos,
+        ShowWindow, GWL_EXSTYLE, HWND_TOPMOST, LWA_ALPHA, MSG, PM_REMOVE, SWP_FRAMECHANGED,
+        SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SW_SHOWNOACTIVATE, WM_CLOSE, WM_HOTKEY,
+        WS_EX_APPWINDOW, WS_EX_LAYERED, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT,
+    };
+
+    fn key_name_to_vk(k: &str) -> u32 {
+        match k.trim().to_ascii_lowercase().as_str() {
+            "ctrl" | "control" => 0x11,
+            "alt" => 0x12,
+            "shift" => 0x10,
+            "down" | "arrowdown" => 0x28,
+            "up" | "arrowup" => 0x26,
+            "left" | "arrowleft" => 0x25,
+            "right" | "arrowright" => 0x27,
+            "space" => 0x20,
+            "enter" => 0x0D,
+            "tab" => 0x09,
+            "backspace" => 0x08,
+            "delete" => 0x2E,
+            "insert" => 0x2D,
+            "home" => 0x24,
+            "end" => 0x23,
+            "pageup" => 0x21,
+            "pagedown" => 0x22,
+            s if s.starts_with('f') && s.len() <= 3 => {
+                if let Ok(n) = s[1..].parse::<u32>() {
+                    if (1..=12).contains(&n) {
+                        return 0x6F + n;
+                    }
+                }
+                0
+            }
+            s if s.len() == 1 => {
+                let b = s.as_bytes()[0].to_ascii_uppercase();
+                if b.is_ascii_alphanumeric() {
+                    b as u32
+                } else {
+                    0
+                }
+            }
+            _ => 0,
+        }
+    }
+
+    fn parse_hotkey(combo: &str) -> Option<(u32, u32)> {
+        let mut mods = MOD_NOREPEAT;
+        let mut vk = 0u32;
+        for part in combo.split('+') {
+            let p = part.trim().to_ascii_lowercase();
+            match p.as_str() {
+                "ctrl" | "control" => mods |= MOD_CONTROL,
+                "alt" => mods |= MOD_ALT,
+                "shift" => mods |= MOD_SHIFT,
+                "win" | "meta" => mods |= MOD_WIN,
+                _ => {
+                    let v = key_name_to_vk(&p);
+                    if v > 0 {
+                        vk = v;
+                    }
+                }
+            }
+        }
+        if vk == 0 { None } else { Some((mods, vk)) }
+    }
+
+    fn parse_hold_vks(combo: &str) -> Vec<i32> {
+        combo
+            .split('+')
+            .map(|p| key_name_to_vk(p) as i32)
+            .filter(|&v| v > 0)
+            .collect()
+    }
+
+    fn is_key_down(vk: i32) -> bool {
+        unsafe { (GetAsyncKeyState(vk) as u16 & 0x8000) != 0 }
+    }
+
+    fn test_hold(vks: &[i32]) -> bool {
+        !vks.is_empty() && vks.iter().all(|&v| is_key_down(v))
+    }
+
+    pub fn setup_window(hwnd: HWND) {
+        unsafe {
+            let mut ex = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
+            ex &= !(WS_EX_APPWINDOW as isize);
+            ex |= (WS_EX_LAYERED | WS_EX_TOOLWINDOW | WS_EX_TOPMOST) as isize;
+            SetWindowLongPtrW(hwnd, GWL_EXSTYLE, ex);
+
+            // Native Windows 11 rounded corners (DWMWCP_ROUND = 2)
+            let pref: i32 = 2;
+            let _ = DwmSetWindowAttribute(
+                hwnd,
+                DWMWA_WINDOW_CORNER_PREFERENCE as u32,
+                &pref as *const i32 as *const c_void,
+                size_of::<i32>() as u32,
+            );
+
+            SetWindowPos(
+                hwnd,
+                HWND_TOPMOST,
+                0,
+                0,
+                0,
+                0,
+                SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_FRAMECHANGED,
+            );
+        }
+    }
+
+    fn apply_overlay(hwnd: HWND, alpha: u8, click_through: bool) {
+        unsafe {
+            let mut ex = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
+            ex |= (WS_EX_LAYERED | WS_EX_TOOLWINDOW) as isize;
+            if click_through {
+                ex |= WS_EX_TRANSPARENT as isize;
+            } else {
+                ex &= !(WS_EX_TRANSPARENT as isize);
+            }
+            SetWindowLongPtrW(hwnd, GWL_EXSTYLE, ex);
+            SetLayeredWindowAttributes(hwnd, 0, alpha, LWA_ALPHA);
+            SetWindowPos(
+                hwnd,
+                HWND_TOPMOST,
+                0,
+                0,
+                0,
+                0,
+                SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_FRAMECHANGED,
+            );
+        }
+    }
+
+    fn keep_above_desktop(hwnd: HWND) {
+        unsafe {
+            if IsIconic(hwnd) != 0 || IsWindowVisible(hwnd) == 0 {
+                ShowWindow(hwnd, SW_SHOWNOACTIVATE);
+            }
+            SetWindowPos(
+                hwnd,
+                HWND_TOPMOST,
+                0,
+                0,
+                0,
+                0,
+                SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
+            );
+        }
+    }
+
+    fn send_command(base_url: &str, cmd: &str) {
+        let url = format!("{}/api/doomscroll/command", base_url);
+        let _ = ureq::post(&url).send_json(ureq::json!({ "command": cmd }));
+    }
+
+    pub fn run_controller_loop(hwnd_raw: isize, base_url: String) {
+        let hwnd = hwnd_raw as HWND;
+        setup_window(hwnd);
+
+        let action_map: HashMap<i32, &'static str> = HashMap::from([
+            (1, "next"),
+            (2, "prev"),
+            (3, "like"),
+            (4, "toggleLock"),
+            (5, "playPause"),
+        ]);
+        let mut registered: HashMap<i32, String> = HashMap::new();
+        let mut hold_bind_str = String::from("Ctrl+Alt");
+        let mut hold_vks = parse_hold_vks(&hold_bind_str);
+
+        let mut last_alpha: i32 = -1;
+        let mut last_locked = false;
+        let mut temp_unlocked = false;
+
+        // Drag state: 0=none, 1=move, 2=resize, 3=free-pending, 4=free-move
+        let mut drag_mode = 0u8;
+        let mut start_cur = POINT { x: 0, y: 0 };
+        let mut start_rect = RECT { left: 0, top: 0, right: 0, bottom: 0 };
+        let mut tick: u64 = 0;
+
+        loop {
+            unsafe {
+                if IsWindow(hwnd) == 0 {
+                    break;
+                }
+                // 1. Poll global hotkeys
+                let mut msg = std::mem::zeroed::<MSG>();
+                while PeekMessageW(&mut msg, std::ptr::null_mut(), WM_HOTKEY, WM_HOTKEY, PM_REMOVE) != 0 {
+                    let id = msg.wParam as i32;
+                    if let Some(&action) = action_map.get(&id) {
+                        if action == "toggleLock" {
+                            last_locked = !last_locked;
+                            let a = if last_alpha >= 0 { last_alpha as u8 } else { 230 };
+                            apply_overlay(hwnd, a, last_locked && !temp_unlocked);
+                            send_command(&base_url, "toggleLock");
+                        } else {
+                            send_command(&base_url, action);
+                        }
+                    }
+                }
+
+                // 2. Hold-to-Move (LMB) / Resize (RMB) + Free LMB drag when unlocked
+                let hold_active = test_hold(&hold_vks);
+                let lmb = is_key_down(VK_LBUTTON as i32);
+                let rmb = is_key_down(VK_RBUTTON as i32);
+                let mut cur = POINT { x: 0, y: 0 };
+                GetCursorPos(&mut cur);
+
+                if hold_active {
+                    if last_locked && !temp_unlocked {
+                        temp_unlocked = true;
+                        let a = if last_alpha >= 0 { last_alpha as u8 } else { 230 };
+                        apply_overlay(hwnd, a, false);
+                    }
+                    if drag_mode == 0 || drag_mode == 3 {
+                        if lmb || rmb {
+                            let mut r = RECT { left: 0, top: 0, right: 0, bottom: 0 };
+                            if GetWindowRect(hwnd, &mut r) != 0
+                                && cur.x >= r.left - 24
+                                && cur.x <= r.right + 24
+                                && cur.y >= r.top - 24
+                                && cur.y <= r.bottom + 24
+                            {
+                                drag_mode = if rmb { 2 } else { 1 };
+                                start_cur = cur;
+                                start_rect = r;
+                            }
+                        }
+                    } else if drag_mode == 1 {
+                        if lmb {
+                            let nx = start_rect.left + (cur.x - start_cur.x);
+                            let ny = start_rect.top + (cur.y - start_cur.y);
+                            let w = start_rect.right - start_rect.left;
+                            let h = start_rect.bottom - start_rect.top;
+                            SetWindowPos(hwnd, HWND_TOPMOST, nx, ny, w, h, SWP_NOACTIVATE);
+                        } else {
+                            drag_mode = 0;
+                        }
+                    } else if drag_mode == 2 {
+                        if rmb {
+                            let dx = cur.x - start_cur.x;
+                            let dy = cur.y - start_cur.y;
+                            let start_h = start_rect.bottom - start_rect.top;
+                            let delta_h = dy + ((dx as f64) * (16.0 / 9.0)).round() as i32;
+                            let new_h = (start_h + delta_h).clamp(240, 1200);
+                            let new_w = ((new_h as f64) * (9.0 / 16.0)).round() as i32;
+                            SetWindowPos(hwnd, HWND_TOPMOST, start_rect.left, start_rect.top, new_w, new_h, SWP_NOACTIVATE);
+                        } else {
+                            drag_mode = 0;
+                        }
+                    }
+                } else {
+                    if temp_unlocked {
+                        temp_unlocked = false;
+                        let a = if last_alpha >= 0 { last_alpha as u8 } else { 230 };
+                        apply_overlay(hwnd, a, last_locked);
+                    }
+                    if drag_mode == 1 || drag_mode == 2 {
+                        drag_mode = 0;
+                    }
+                    if !last_locked {
+                        if drag_mode == 0 && lmb {
+                            let mut r = RECT { left: 0, top: 0, right: 0, bottom: 0 };
+                            if GetWindowRect(hwnd, &mut r) != 0
+                                && cur.x >= r.left
+                                && cur.x <= r.right
+                                && cur.y >= r.top + 44
+                                && cur.y <= r.bottom - 54
+                            {
+                                drag_mode = 3;
+                                start_cur = cur;
+                                start_rect = r;
+                            }
+                        } else if drag_mode == 3 {
+                            if !lmb {
+                                drag_mode = 0;
+                            } else if (cur.x - start_cur.x).abs() >= 5 || (cur.y - start_cur.y).abs() >= 5 {
+                                drag_mode = 4;
+                            }
+                        } else if drag_mode == 4 {
+                            if lmb {
+                                let nx = start_rect.left + (cur.x - start_cur.x);
+                                let ny = start_rect.top + (cur.y - start_cur.y);
+                                let w = start_rect.right - start_rect.left;
+                                let h = start_rect.bottom - start_rect.top;
+                                SetWindowPos(hwnd, HWND_TOPMOST, nx, ny, w, h, SWP_NOACTIVATE);
+                            } else {
+                                drag_mode = 0;
+                            }
+                        }
+                    } else {
+                        drag_mode = 0;
+                    }
+                }
+
+                // 3. Win+D / Show Desktop immunity
+                if tick % 8 == 0 && drag_mode == 0 {
+                    keep_above_desktop(hwnd);
+                }
+
+                // 4. Sync state & hotkeys from server.js every ~320ms
+                if tick % 20 == 0 {
+                    let state_url = format!("{}/api/doomscroll/state", base_url);
+                    if let Ok(resp) = ureq::get(&state_url).timeout(Duration::from_secs(2)).call() {
+                        if let Ok(st) = resp.into_json::<DoomState>() {
+                            if st.close_requested.unwrap_or(false) {
+                                PostMessageW(hwnd, WM_CLOSE, 0, 0);
+                                break;
+                            }
+                            let cfg = st.config.unwrap_or_default();
+                            let opacity = cfg.opacity.unwrap_or(0.9).clamp(0.15, 1.0);
+                            let alpha = (opacity * 255.0).round() as u8;
+                            let locked = st.locked.unwrap_or(false);
+
+                            if alpha as i32 != last_alpha || locked != last_locked {
+                                last_alpha = alpha as i32;
+                                last_locked = locked;
+                                apply_overlay(hwnd, alpha, locked && !temp_unlocked);
+                            }
+
+                            if let Some(hks) = cfg.hotkeys {
+                                let pairs = [
+                                    (1, hks.next.unwrap_or_default()),
+                                    (2, hks.prev.unwrap_or_default()),
+                                    (3, hks.like.unwrap_or_default()),
+                                    (4, hks.lock.unwrap_or_default()),
+                                    (5, hks.play_pause.unwrap_or_default()),
+                                ];
+                                for (id, combo) in pairs {
+                                    if registered.get(&id).map(|s| s.as_str()) == Some(combo.as_str()) {
+                                        continue;
+                                    }
+                                    UnregisterHotKey(std::ptr::null_mut(), id);
+                                    if let Some((mods, vk)) = parse_hotkey(&combo) {
+                                        RegisterHotKey(std::ptr::null_mut(), id, mods, vk);
+                                    }
+                                    registered.insert(id, combo);
+                                }
+                                if let Some(dr) = hks.drag_resize {
+                                    if dr != hold_bind_str {
+                                        hold_bind_str = dr;
+                                        hold_vks = parse_hold_vks(&hold_bind_str);
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            tick = tick.wrapping_add(1);
+            thread::sleep(Duration::from_millis(16));
+        }
+
+        unsafe {
+            for id in 1..=5 {
+                UnregisterHotKey(std::ptr::null_mut(), id);
+            }
+        }
+        let _ = ureq::post(&format!("{}/api/doomscroll/helper-exited", base_url)).call();
+    }
+}
+
+fn main() {
+    let port = env::var("TT_PORT").unwrap_or_else(|_| "47832".to_string());
+    let base_url = format!("http://127.0.0.1:{}", port);
+    let target_url = env::var("TT_PIP_URL").unwrap_or_else(|_| format!("{}/pip.html", base_url));
+
+    tauri::Builder::default()
+        .setup(move |app| {
+            if let Some(window) = app.get_webview_window("main") {
+                if let Ok(parsed) = target_url.parse() {
+                    let _ = window.navigate(parsed);
+                }
+                #[cfg(windows)]
+                {
+                    if let Ok(hwnd) = window.hwnd() {
+                        let hwnd_raw = hwnd.0 as isize;
+                        let url_clone = base_url.clone();
+                        thread::spawn(move || {
+                            win::run_controller_loop(hwnd_raw, url_clone);
+                        });
+                    }
+                }
+            }
+            Ok(())
+        })
+        .run(tauri::generate_context!())
+        .expect("error while running TT DoomScroll PiP");
+}
