@@ -63,6 +63,9 @@
       doomAutoSkipLivesLabel: 'Auto-skip ended LIVE streams',
       hkResetTitle: 'Reset to default',
       gridViewTitle: 'Large thumbnails grid (G)',
+      refreshThumbsTitle: 'Load / refresh video thumbnails',
+      refreshingThumbs: 'Loading thumbnails…',
+      refreshedThumbs: 'Loaded {n} thumbnails & titles',
       doomCollectionLabel: 'Collection to play',
       doomLockLabel: 'Lock (Click-through: ignores all clicks & dragging)',
       doomHotkeysTitle: 'Global Hotkeys (work in games & while Locked)',
@@ -277,6 +280,9 @@
       doomAutoSkipLivesLabel: 'Автоскип завершенных стримов (LIVE)',
       hkResetTitle: 'Сбросить по умолчанию',
       gridViewTitle: 'Крупные значки (G)',
+      refreshThumbsTitle: 'Подгрузить / обновить обложки видео',
+      refreshingThumbs: 'Подгрузка обложек…',
+      refreshedThumbs: 'Обновлено обложек и названий: {n}',
       doomCollectionLabel: 'Коллекция для просмотра',
       doomLockLabel: 'Lock (сквозь клики: не выделяется и не перетаскивается)',
       doomHotkeysTitle: 'Глобальные бинды (работают в играх и в режиме Lock)',
@@ -510,6 +516,7 @@
     winMaxBtn: document.getElementById('winMaxBtn'),
     winCloseBtn: document.getElementById('winCloseBtn'),
     toggleGridViewBtn: document.getElementById('toggleGridViewBtn'),
+    refreshThumbsBtn: document.getElementById('refreshThumbsBtn'),
     gridView: document.getElementById('gridView'),
     gridSpacer: document.getElementById('gridSpacer'),
     gridViewport: document.getElementById('gridViewport'),
@@ -1304,6 +1311,54 @@
 
   if (el.toggleGridViewBtn) {
     el.toggleGridViewBtn.addEventListener('click', () => setGridView(!state.gridMode));
+  }
+
+  if (el.refreshThumbsBtn) {
+    el.refreshThumbsBtn.addEventListener('click', async () => {
+      if (!state.activeCollection || state.filteredIndices.length === 0) return;
+      const colId = state.activeCollection.id;
+      el.refreshThumbsBtn.disabled = true;
+      showToast(t('refreshingThumbs'), 2000);
+
+      // Collect currently visible items (+ nearby buffer) to refresh fresh covers & titles
+      let startPos = 0;
+      let count = 24;
+      if (state.gridMode && el.gridView) {
+        const { cols, rowStep } = getGridMetrics();
+        const startRow = Math.max(0, Math.floor(el.gridView.scrollTop / rowStep));
+        startPos = startRow * cols;
+        count = 24;
+      } else if (el.virtualList) {
+        startPos = Math.max(0, Math.floor(el.virtualList.scrollTop / ROW_HEIGHT));
+        count = 24;
+      }
+      const batch = state.filteredIndices.slice(startPos, startPos + count);
+      try {
+        const res = await apiFetch(`/api/collections/${encodeURIComponent(colId)}/enrich-meta`, {
+          method: 'POST',
+          body: JSON.stringify({ indices: batch, force: true }),
+        });
+        const list = Array.isArray(res.updated) ? res.updated : [];
+        if (state.activeCollection?.id === colId) {
+          for (const u of list) {
+            const v = state.activeCollection.videos[u.index];
+            if (!v) continue;
+            if (u.title) v.title = u.title;
+            if (u.description) v.description = u.description;
+            if (u.author) v.author = u.author;
+            if (u.authorName) v.authorName = u.authorName;
+            if (u.thumbnail) v.thumbnail = u.thumbnail;
+          }
+          renderVirtualRows();
+          if (state.gridMode) renderGridRows();
+        }
+        showToast(t('refreshedThumbs', { n: list.length }), 2600);
+      } catch (err) {
+        showToast(err.message, 3500);
+      } finally {
+        el.refreshThumbsBtn.disabled = false;
+      }
+    });
   }
   if (el.gridView) {
     el.gridView.addEventListener('scroll', () => renderGridRows(), { passive: true });

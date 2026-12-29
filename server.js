@@ -2192,10 +2192,11 @@ const server = http.createServer(async (req, res) => {
       if (!col) return sendJson(res, 404, { error: 'Collection not found' });
       const body = await readJsonBody(req);
       const rawIndices = Array.isArray(body.indices) ? body.indices : [];
+      const force = Boolean(body.force);
       const indices = rawIndices
         .map((n) => Number(n))
         .filter((n) => Number.isInteger(n) && n >= 0 && n < col.videos.length)
-        .slice(0, 16);
+        .slice(0, 24);
 
       const updated = [];
       let dirty = false;
@@ -2206,13 +2207,13 @@ const server = http.createServer(async (req, res) => {
           const v = col.videos[idx];
           if (!v || !v.url) continue;
           const isPlaceholder = !v.title || /^(Video|Видео)\s*#\d+$/i.test(v.title.trim());
-          if (!isPlaceholder && v.thumbnail) continue;
-          if (v._oembedTried && (Date.now() - v._oembedTried) < 10 * 60 * 1000) continue;
+          if (!force && !isPlaceholder && v.thumbnail) continue;
+          if (!force && v._oembedTried && (Date.now() - v._oembedTried) < 10 * 60 * 1000) continue;
           v._oembedTried = Date.now();
           try {
             const oe = await fetchJsonUrl(`https://www.tiktok.com/oembed?url=${encodeURIComponent(v.url)}`);
             if (oe && (oe.title || oe.thumbnail_url || oe.author_name)) {
-              if (oe.title && isPlaceholder) {
+              if (oe.title && (isPlaceholder || force && !v.title)) {
                 v.title = String(oe.title).trim();
                 if (!v.description) v.description = v.title;
               }
@@ -2222,7 +2223,7 @@ const server = http.createServer(async (req, res) => {
               if (oe.author_name && !v.authorName) {
                 v.authorName = String(oe.author_name).trim();
               }
-              if (oe.thumbnail_url && !v.thumbnail) {
+              if (oe.thumbnail_url && (force || !v.thumbnail)) {
                 v.thumbnail = String(oe.thumbnail_url).trim();
               }
               dirty = true;
