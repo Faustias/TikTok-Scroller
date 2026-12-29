@@ -136,6 +136,8 @@
       openedInDoomToast: 'Opened in DoomScroll PiP',
       tiktokFeedNavBtn: 'TikTok.com For You (Account)',
       tiktokFeedNavTitle: 'Open TikTok.com For You feed with your account',
+      openInDoomShort: 'Open in DoomScroll PiP',
+      tiktokStageLoading: 'Loading TikTok.com feed…',
       doomAlwaysAccountLabel: 'Always open TT Scroller videos in TikTok.com Account mode (requires sign-in)',
       commentsTitle: 'Comments',
       loadMoreComments: 'Load more',
@@ -359,6 +361,8 @@
       openedInDoomToast: 'Открыто в DoomScroll PiP',
       tiktokFeedNavBtn: 'Лента TikTok.com (Аккаунт)',
       tiktokFeedNavTitle: 'Открыть ленту TikTok.com с вашим аккаунтом',
+      openInDoomShort: 'Открыть в DoomScroll PiP',
+      tiktokStageLoading: 'Загрузка ленты TikTok.com…',
       doomAlwaysAccountLabel: 'Всегда открывать видео из TT Scroller в режиме аккаунта TikTok.com (нужен вход)',
       commentsTitle: 'Комментарии',
       loadMoreComments: 'Загрузить ещё',
@@ -534,6 +538,9 @@
     gridViewport: document.getElementById('gridViewport'),
     sidebar: document.getElementById('sidebar'),
     tiktokLiveModeBtn: document.getElementById('tiktokLiveModeBtn'),
+    tiktokAccountStage: document.getElementById('tiktokAccountStage'),
+    tiktokStageMount: document.getElementById('tiktokStageMount'),
+    tiktokStageOpenPipBtn: document.getElementById('tiktokStageOpenPipBtn'),
     doomAlwaysTikTokAccountToggle: document.getElementById('doomAlwaysTikTokAccountToggle'),
     doomAlwaysAccountRow: document.getElementById('doomAlwaysAccountRow'),
     toggleSidebarBtn: document.getElementById('toggleSidebarBtn'),
@@ -881,6 +888,7 @@
   }
 
   async function selectCollection(collectionId, targetIndex = null) {
+    if (typeof exitTikTokAccountStage === 'function') exitTikTokAccountStage();
     closeEventSource();
     try {
       const data = await apiFetch(`/api/collections/${encodeURIComponent(collectionId)}`);
@@ -1608,6 +1616,7 @@
   }
 
   async function playVideoAt(index, direction = 0) {
+    if (state.tiktokAccountMode) exitTikTokAccountStage();
     const col = state.activeCollection;
     if (!col || index < 0 || index >= col.videos.length) return;
 
@@ -3339,16 +3348,80 @@
     });
   }
 
+  state.tiktokAccountMode = false;
+
+  function syncEmbeddedTikTokBounds() {
+    if (!state.tiktokAccountMode || !window.__ttEmbeddedTikTok || typeof window.__ttWinCtrl !== 'function' || !el.tiktokStageMount) {
+      return;
+    }
+    const anyModalOpen = Boolean(document.querySelector('dialog[open]'));
+    if (anyModalOpen) {
+      window.__ttWinCtrl('tiktok-hide');
+      return;
+    }
+    const r = el.tiktokStageMount.getBoundingClientRect();
+    if (r.width >= 100 && r.height >= 100) {
+      window.__ttWinCtrl(`tiktok-show?x=${Math.round(r.left)}&y=${Math.round(r.top)}&w=${Math.round(r.width)}&h=${Math.round(r.height)}`);
+    }
+  }
+
+  function enterTikTokAccountStage() {
+    if (!el.videoPlayer.paused) el.videoPlayer.pause();
+    if (el.photoAudio && !el.photoAudio.paused) el.photoAudio.pause();
+    if (!window.__ttEmbeddedTikTok) {
+      window.open('https://www.tiktok.com/foryou', '_blank', 'noopener');
+      return;
+    }
+    state.tiktokAccountMode = true;
+    el.tiktokLiveModeBtn?.classList.add('active');
+    el.welcomeState.hidden = true;
+    el.playerArea.hidden = true;
+    if (el.tiktokAccountStage) el.tiktokAccountStage.hidden = false;
+    if (el.desktopTbCrumb) el.desktopTbCrumb.textContent = t('tiktokFeedNavBtn');
+    requestAnimationFrame(() => syncEmbeddedTikTokBounds());
+  }
+
+  function exitTikTokAccountStage() {
+    if (!state.tiktokAccountMode) return;
+    state.tiktokAccountMode = false;
+    el.tiktokLiveModeBtn?.classList.remove('active');
+    if (el.tiktokAccountStage) el.tiktokAccountStage.hidden = true;
+    if (window.__ttEmbeddedTikTok && typeof window.__ttWinCtrl === 'function') {
+      window.__ttWinCtrl('tiktok-hide');
+    }
+    if (state.activeCollection) {
+      el.playerArea.hidden = false;
+      if (el.desktopTbCrumb) el.desktopTbCrumb.textContent = state.activeCollection.title || t('defaultCollectionName');
+    } else {
+      el.welcomeState.hidden = false;
+    }
+  }
+
   if (el.tiktokLiveModeBtn) {
     el.tiktokLiveModeBtn.addEventListener('click', () => {
-      if (!el.videoPlayer.paused) el.videoPlayer.pause();
-      if (el.photoAudio && !el.photoAudio.paused) el.photoAudio.pause();
-      if (window.__ttDesktop) {
-        window.location.href = 'https://www.tiktok.com/foryou';
-      } else {
-        window.open('https://www.tiktok.com/foryou', '_blank', 'noopener');
+      if (state.tiktokAccountMode) exitTikTokAccountStage();
+      else enterTikTokAccountStage();
+    });
+  }
+
+  if (el.tiktokStageOpenPipBtn) {
+    el.tiktokStageOpenPipBtn.addEventListener('click', () => {
+      if (window.__ttEmbeddedTikTok && typeof window.__ttWinCtrl === 'function') {
+        window.__ttWinCtrl('tiktok-pip');
+        showToast(t('openedInDoomToast'), 2200);
       }
     });
+  }
+
+  if (el.tiktokStageMount && typeof ResizeObserver === 'function') {
+    new ResizeObserver(() => syncEmbeddedTikTokBounds()).observe(el.tiktokStageMount);
+  }
+  window.addEventListener('resize', syncEmbeddedTikTokBounds);
+  // Hide embedded child webview while any native <dialog> modal is open so dialogs stay on top
+  for (const dlg of document.querySelectorAll('dialog')) {
+    const mo = new MutationObserver(() => syncEmbeddedTikTokBounds());
+    mo.observe(dlg, { attributes: true, attributeFilter: ['open'] });
+    dlg.addEventListener('close', () => syncEmbeddedTikTokBounds());
   }
 
   if (el.doomAlwaysTikTokAccountToggle) {

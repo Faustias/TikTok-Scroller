@@ -151,10 +151,53 @@ body {
   transition: background 0.15s, border-color 0.15s, color 0.15s;
 }
 
-.tiktok-feed-nav-btn:hover {
-  background: rgba(254, 44, 85, 0.22);
-  border-color: rgba(254, 44, 85, 0.65);
+.tiktok-feed-nav-btn:hover,
+.tiktok-feed-nav-btn.active {
+  background: rgba(254, 44, 85, 0.24);
+  border-color: rgba(254, 44, 85, 0.72);
   color: #fff;
+}
+
+.tiktok-account-stage {
+  position: absolute;
+  inset: 58px 16px 16px 16px;
+  z-index: 12;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.tiktok-stage-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 6px 10px;
+  border-radius: 10px;
+  background: var(--bg-surface);
+  border: 1px solid var(--border);
+}
+
+.tiktok-stage-title {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.tiktok-stage-mount {
+  flex: 1;
+  min-height: 0;
+  border-radius: 14px;
+  background: #000;
+  border: 1px solid var(--border);
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+}
+
+.tiktok-stage-hint {
+  color: var(--text-secondary);
+  font-size: 13px;
 }
 
 .doom-toggle-row.is-disabled {
