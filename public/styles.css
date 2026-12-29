@@ -1330,6 +1330,214 @@ body.is-resizing-player * {
   background: var(--bg-surface-hover);
 }
 
+/* Antigravity-style Custom Desktop Titlebar */
+.desktop-titlebar {
+  height: 36px;
+  background: #0f1014;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  user-select: none;
+  flex-shrink: 0;
+  z-index: 60;
+}
+
+body.is-desktop .app-shell {
+  height: calc(100vh - 36px);
+}
+
+.desktop-tb-left {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding-left: 12px;
+  font-size: 12.5px;
+  color: var(--text-secondary);
+  min-width: 0;
+}
+
+.desktop-tb-logo {
+  border-radius: 4px;
+  flex-shrink: 0;
+}
+
+.desktop-tb-brand {
+  font-weight: 600;
+  color: var(--text-primary);
+  white-space: nowrap;
+}
+
+.desktop-tb-sep {
+  color: var(--text-muted);
+}
+
+.desktop-tb-crumb {
+  color: var(--text-secondary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 320px;
+}
+
+.desktop-tb-spacer {
+  flex: 1;
+  height: 100%;
+}
+
+.desktop-tb-controls {
+  display: flex;
+  align-items: stretch;
+  height: 100%;
+}
+
+.desktop-tb-btn {
+  width: 44px;
+  height: 100%;
+  border: none;
+  background: transparent;
+  color: var(--text-secondary);
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+  transition: background 0.12s, color 0.12s;
+}
+
+.desktop-tb-btn:hover {
+  background: rgba(255, 255, 255, 0.09);
+  color: #fff;
+}
+
+.desktop-tb-close:hover {
+  background: #e81123;
+  color: #fff;
+}
+
+/* Large Thumbnails Grid View */
+#toggleGridViewBtn[aria-pressed="true"] {
+  background: rgba(254, 44, 85, 0.22);
+  border-color: rgba(254, 44, 85, 0.6);
+  color: #ff6b89;
+}
+
+.grid-view {
+  position: absolute;
+  inset: 0;
+  z-index: 15;
+  padding: 64px 20px 28px;
+  overflow-y: auto;
+  overflow-x: hidden;
+  background: var(--bg-root);
+}
+
+.grid-spacer {
+  width: 100%;
+  position: relative;
+}
+
+.grid-viewport {
+  position: absolute;
+  top: 64px;
+  left: 20px;
+  right: 20px;
+  display: grid;
+  gap: 12px;
+  will-change: transform;
+}
+
+.grid-card {
+  position: relative;
+  border-radius: 12px;
+  overflow: hidden;
+  background: #141620;
+  border: 1px solid rgba(255, 255, 255, 0.07);
+  cursor: pointer;
+  transition: transform 0.14s ease, border-color 0.14s ease, box-shadow 0.14s ease;
+  display: flex;
+  flex-direction: column;
+}
+
+.grid-card:hover {
+  transform: translateY(-2px);
+  border-color: rgba(255, 255, 255, 0.24);
+  box-shadow: 0 10px 24px rgba(0, 0, 0, 0.48);
+}
+
+.grid-card.active {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px rgba(254, 44, 85, 0.35);
+}
+
+.grid-card-thumb {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+  background: #11131b;
+}
+
+.grid-card-placeholder {
+  width: 100%;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 12px;
+  text-align: center;
+  color: var(--text-muted);
+  font-size: 11.5px;
+  background: linear-gradient(145deg, #161824, #0e1017);
+}
+
+.grid-card-overlay {
+  position: absolute;
+  inset: auto 0 0 0;
+  padding: 26px 8px 8px;
+  background: linear-gradient(to top, rgba(0, 0, 0, 0.88) 0%, rgba(0, 0, 0, 0.42) 58%, transparent 100%);
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  pointer-events: none;
+}
+
+.grid-card-title {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: #f4f6fb;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  line-height: 1.25;
+}
+
+.grid-card-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  font-size: 11px;
+  font-weight: 700;
+  color: rgba(255, 255, 255, 0.88);
+  font-variant-numeric: tabular-nums;
+}
+
+.grid-card-num {
+  position: absolute;
+  top: 7px;
+  left: 7px;
+  padding: 2px 6px;
+  border-radius: 6px;
+  background: rgba(11, 12, 16, 0.72);
+  backdrop-filter: blur(6px);
+  color: rgba(255, 255, 255, 0.82);
+  font-size: 10px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
 .doom-status-info {
   display: flex;
   align-items: center;

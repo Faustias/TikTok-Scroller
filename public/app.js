@@ -62,6 +62,7 @@
       doomAutoScrollPicturesLabel: 'Auto scroll pictures (auto-flip photo carousels)',
       doomAutoSkipLivesLabel: 'Auto-skip ended LIVE streams',
       hkResetTitle: 'Reset to default',
+      gridViewTitle: 'Large thumbnails grid (G)',
       doomCollectionLabel: 'Collection to play',
       doomLockLabel: 'Lock (Click-through: ignores all clicks & dragging)',
       doomHotkeysTitle: 'Global Hotkeys (work in games & while Locked)',
@@ -275,6 +276,7 @@
       doomAutoScrollPicturesLabel: 'Auto scroll pictures (автопролистывание картинок)',
       doomAutoSkipLivesLabel: 'Автоскип завершенных стримов (LIVE)',
       hkResetTitle: 'Сбросить по умолчанию',
+      gridViewTitle: 'Крупные значки (G)',
       doomCollectionLabel: 'Коллекция для просмотра',
       doomLockLabel: 'Lock (сквозь клики: не выделяется и не перетаскивается)',
       doomHotkeysTitle: 'Глобальные бинды (работают в играх и в режиме Lock)',
@@ -499,6 +501,18 @@
   // -------------------------------------------------------------------------
   const el = {
     appShell: document.getElementById('appShell'),
+    desktopTitlebar: document.getElementById('desktopTitlebar'),
+    desktopTitleDragLeft: document.getElementById('desktopTitleDragLeft'),
+    desktopTitleDragArea: document.getElementById('desktopTitleDragArea'),
+    desktopTbSep: document.getElementById('desktopTbSep'),
+    desktopTbCrumb: document.getElementById('desktopTbCrumb'),
+    winMinBtn: document.getElementById('winMinBtn'),
+    winMaxBtn: document.getElementById('winMaxBtn'),
+    winCloseBtn: document.getElementById('winCloseBtn'),
+    toggleGridViewBtn: document.getElementById('toggleGridViewBtn'),
+    gridView: document.getElementById('gridView'),
+    gridSpacer: document.getElementById('gridSpacer'),
+    gridViewport: document.getElementById('gridViewport'),
     sidebar: document.getElementById('sidebar'),
     toggleSidebarBtn: document.getElementById('toggleSidebarBtn'),
     expandSidebarBtn: document.getElementById('expandSidebarBtn'),
@@ -766,7 +780,9 @@
       renderCollectionsList();
 
       if (autoSelect && !state.activeCollection && state.collections.length > 0) {
-        await selectCollection(state.collections[0].id);
+        const savedId = data.lastCollectionId || localStorage.getItem('tt_last_collection_id');
+        const target = state.collections.find((c) => c.id === savedId) || state.collections[0];
+        await selectCollection(target.id);
       }
     } catch (err) {
       showToast(t('errLoadCollections', { err: err.message }));
@@ -841,11 +857,12 @@
     }
   }
 
-  async function selectCollection(collectionId) {
+  async function selectCollection(collectionId, targetIndex = null) {
     closeEventSource();
     try {
       const data = await apiFetch(`/api/collections/${encodeURIComponent(collectionId)}`);
       state.activeCollection = data.collection;
+      localStorage.setItem('tt_last_collection_id', data.collection.id);
       state.currentIndex = -1;
       el.searchInput.value = '';
       rebuildFilteredList();
@@ -859,7 +876,9 @@
       }
 
       if (data.collection.videos.length > 0) {
-        const resumeIdx = Math.min(data.collection.lastIndex || 0, data.collection.videos.length - 1);
+        const resumeIdx = Number.isInteger(targetIndex)
+          ? Math.max(0, Math.min(targetIndex, data.collection.videos.length - 1))
+          : Math.min(data.collection.lastIndex || 0, data.collection.videos.length - 1);
         await playVideoAt(resumeIdx);
       } else {
         el.welcomeState.hidden = true;
@@ -880,6 +899,10 @@
       el.activeCollectionTitle.textContent = t('selectCollection');
       el.activeCollectionActions.hidden = true;
       el.positionPill.hidden = true;
+      if (el.toggleGridViewBtn) el.toggleGridViewBtn.hidden = true;
+      if (el.desktopTbSep) el.desktopTbSep.hidden = true;
+      if (el.desktopTbCrumb) el.desktopTbCrumb.textContent = '';
+      setGridView(false);
       el.welcomeState.hidden = false;
       el.playerArea.hidden = true;
       return;
@@ -887,6 +910,9 @@
     el.activeCollectionTitle.textContent = col.title || t('defaultCollectionName');
     el.activeCollectionTitle.title = col.url || col.title;
     el.activeCollectionActions.hidden = false;
+    if (el.toggleGridViewBtn) el.toggleGridViewBtn.hidden = false;
+    if (el.desktopTbSep) el.desktopTbSep.hidden = false;
+    if (el.desktopTbCrumb) el.desktopTbCrumb.textContent = col.title || t('defaultCollectionName');
     el.positionTotal.textContent = String(col.videos.length);
   }
 
@@ -1014,8 +1040,10 @@
     el.virtualSpacer.style.height = `${state.filteredIndices.length * ROW_HEIGHT + 8}px`;
     if (!keepScroll) {
       el.virtualList.scrollTop = 0;
+      if (el.gridView) el.gridView.scrollTop = 0;
     }
     renderVirtualRows();
+    if (state.gridMode) renderGridRows();
   }
 
   function renderVirtualRows() {
@@ -1062,7 +1090,10 @@
 
       const title = document.createElement('div');
       title.className = 'video-row-title';
-      title.textContent = v.title || v.description || t('videoFallbackTitle', { n: origIdx + 1 });
+      const cleanTitle = (v.title && !/^(Video|Видео)\s*#\d+$/i.test(v.title.trim()))
+        ? v.title
+        : (v.description || (v.author ? `@${v.author}` : t('videoFallbackTitle', { n: origIdx + 1 })));
+      title.textContent = cleanTitle;
 
       const sub = document.createElement('div');
       sub.className = 'video-row-sub';
@@ -1078,6 +1109,220 @@
 
     el.virtualViewport.innerHTML = '';
     el.virtualViewport.appendChild(frag);
+    scheduleEnrichVisible(state.filteredIndices.slice(start, end));
+  }
+
+  // -------------------------------------------------------------------------
+  // Automatic Background oEmbed Enrichment (real titles + thumbnails)
+  // -------------------------------------------------------------------------
+  let enrichTimer = null;
+  let enrichInFlight = false;
+  const enrichRequested = new Set();
+
+  function scheduleEnrichVisible(indices) {
+    if (!state.activeCollection || !indices || indices.length === 0) return;
+    const colId = state.activeCollection.id;
+    const needed = [];
+    for (const idx of indices) {
+      const v = state.activeCollection.videos[idx];
+      if (!v) continue;
+      const key = `${colId}:${idx}`;
+      if (enrichRequested.has(key)) continue;
+      const isPlaceholder = !v.title || /^(Video|Видео)\s*#\d+$/i.test(v.title.trim());
+      if (isPlaceholder || !v.thumbnail) {
+        needed.push(idx);
+      }
+    }
+    if (needed.length === 0) return;
+    clearTimeout(enrichTimer);
+    enrichTimer = setTimeout(async () => {
+      if (enrichInFlight || !state.activeCollection || state.activeCollection.id !== colId) return;
+      const batch = needed.slice(0, 12);
+      for (const idx of batch) enrichRequested.add(`${colId}:${idx}`);
+      enrichInFlight = true;
+      try {
+        const res = await apiFetch(`/api/collections/${encodeURIComponent(colId)}/enrich-meta`, {
+          method: 'POST',
+          body: JSON.stringify({ indices: batch }),
+        });
+        if (state.activeCollection?.id === colId && Array.isArray(res.updated) && res.updated.length > 0) {
+          for (const u of res.updated) {
+            const v = state.activeCollection.videos[u.index];
+            if (!v) continue;
+            if (u.title) v.title = u.title;
+            if (u.description) v.description = u.description;
+            if (u.author) v.author = u.author;
+            if (u.authorName) v.authorName = u.authorName;
+            if (u.thumbnail) v.thumbnail = u.thumbnail;
+          }
+          renderVirtualRows();
+          if (state.gridMode) renderGridRows();
+        }
+      } catch {}
+      finally {
+        enrichInFlight = false;
+      }
+    }, 280);
+  }
+
+  // -------------------------------------------------------------------------
+  // Large Thumbnails Grid View (Virtualized multi-column 9:16 cards)
+  // -------------------------------------------------------------------------
+  state.gridMode = false;
+
+  function setGridView(enabled) {
+    state.gridMode = Boolean(enabled) && Boolean(state.activeCollection);
+    if (el.gridView) el.gridView.hidden = !state.gridMode;
+    if (el.toggleGridViewBtn) el.toggleGridViewBtn.setAttribute('aria-pressed', state.gridMode ? 'true' : 'false');
+    if (state.gridMode) {
+      if (!el.videoPlayer.paused) el.videoPlayer.pause();
+      if (el.photoAudio && !el.photoAudio.paused) el.photoAudio.pause();
+      renderGridRows();
+      // Scroll active card into view
+      const pos = state.filteredIndices.indexOf(state.currentIndex);
+      if (pos >= 0 && el.gridView) {
+        const { cols, rowStep } = getGridMetrics();
+        const row = Math.floor(pos / cols);
+        el.gridView.scrollTop = Math.max(0, row * rowStep - 120);
+        renderGridRows();
+      }
+    }
+  }
+
+  function getGridMetrics() {
+    const gap = 12;
+    const availW = Math.max(320, (el.gridView?.clientWidth || 900) - 40);
+    const cols = Math.max(2, Math.min(8, Math.floor((availW + gap) / 172)));
+    const cardW = Math.floor((availW - gap * (cols - 1)) / cols);
+    const cardH = Math.round(cardW * 1.48);
+    return { cols, gap, cardW, cardH, rowStep: cardH + gap };
+  }
+
+  function renderGridRows() {
+    if (!state.gridMode || !state.activeCollection || !el.gridView || !el.gridSpacer || !el.gridViewport) return;
+    const total = state.filteredIndices.length;
+    const { cols, gap, cardH, rowStep } = getGridMetrics();
+    const totalRows = Math.ceil(total / cols);
+    el.gridSpacer.style.height = `${Math.max(1, totalRows * rowStep + 40)}px`;
+
+    const scrollTop = el.gridView.scrollTop;
+    const viewH = el.gridView.clientHeight || 700;
+    const startRow = Math.max(0, Math.floor(scrollTop / rowStep) - 2);
+    const endRow = Math.min(totalRows, Math.ceil((scrollTop + viewH) / rowStep) + 2);
+
+    el.gridViewport.style.gridTemplateColumns = `repeat(${cols}, minmax(0, 1fr))`;
+    el.gridViewport.style.transform = `translateY(${startRow * rowStep}px)`;
+
+    const startIdx = startRow * cols;
+    const endIdx = Math.min(total, endRow * cols);
+    const frag = document.createDocumentFragment();
+    const visibleOrigIndices = [];
+
+    for (let i = startIdx; i < endIdx; i++) {
+      const origIdx = state.filteredIndices[i];
+      const v = state.activeCollection.videos[origIdx];
+      if (!v) continue;
+      visibleOrigIndices.push(origIdx);
+
+      const card = document.createElement('div');
+      card.className = 'grid-card' + (origIdx === state.currentIndex ? ' active' : '');
+      card.style.height = `${cardH}px`;
+      card.dataset.index = String(origIdx);
+
+      if (v.thumbnail) {
+        const img = document.createElement('img');
+        img.className = 'grid-card-thumb';
+        img.loading = 'lazy';
+        img.alt = '';
+        img.src = `/api/thumb?url=${encodeURIComponent(v.thumbnail)}`;
+        card.appendChild(img);
+      } else {
+        const ph = document.createElement('div');
+        ph.className = 'grid-card-placeholder';
+        ph.textContent = v.author ? `@${v.author}` : `#${origIdx + 1}`;
+        card.appendChild(ph);
+      }
+
+      const num = document.createElement('span');
+      num.className = 'grid-card-num';
+      num.textContent = String(origIdx + 1);
+
+      const overlay = document.createElement('div');
+      overlay.className = 'grid-card-overlay';
+
+      const titleText = (v.title && !/^(Video|Видео)\s*#\d+$/i.test(v.title.trim()))
+        ? v.title
+        : (v.description || (v.author ? `@${v.author}` : ''));
+      if (titleText) {
+        const titleEl = document.createElement('div');
+        titleEl.className = 'grid-card-title';
+        titleEl.textContent = titleText;
+        overlay.appendChild(titleEl);
+      }
+
+      const meta = document.createElement('div');
+      meta.className = 'grid-card-meta';
+      const viewsStr = v.viewCount != null ? `▷ ${formatCount(v.viewCount)}` : (v.likeCount != null ? `♥ ${formatCount(v.likeCount)}` : (v.author ? `@${v.author}` : ''));
+      const leftSpan = document.createElement('span');
+      leftSpan.textContent = viewsStr;
+      meta.appendChild(leftSpan);
+      if (v.duration) {
+        const durSpan = document.createElement('span');
+        durSpan.textContent = formatTime(v.duration);
+        meta.appendChild(durSpan);
+      }
+      overlay.appendChild(meta);
+
+      card.append(num, overlay);
+      frag.appendChild(card);
+    }
+
+    el.gridViewport.innerHTML = '';
+    el.gridViewport.appendChild(frag);
+    scheduleEnrichVisible(visibleOrigIndices);
+  }
+
+  if (el.toggleGridViewBtn) {
+    el.toggleGridViewBtn.addEventListener('click', () => setGridView(!state.gridMode));
+  }
+  if (el.gridView) {
+    el.gridView.addEventListener('scroll', () => renderGridRows(), { passive: true });
+    window.addEventListener('resize', () => {
+      if (state.gridMode) renderGridRows();
+    });
+  }
+  if (el.gridViewport) {
+    el.gridViewport.addEventListener('click', (e) => {
+      const card = e.target.closest('.grid-card');
+      if (!card) return;
+      const idx = Number(card.dataset.index);
+      if (Number.isInteger(idx)) {
+        setGridView(false);
+        playVideoAt(idx);
+      }
+    });
+  }
+
+  // Custom Antigravity-style Desktop Titlebar Controls
+  const isDesktopMode = Boolean(window.__ttDesktop) || new URLSearchParams(window.location.search).get('desktop') === '1';
+  if (isDesktopMode && el.desktopTitlebar) {
+    document.body.classList.add('is-desktop');
+    el.desktopTitlebar.hidden = false;
+    const triggerWin = (act) => {
+      if (typeof window.__ttWinCtrl === 'function') window.__ttWinCtrl(act);
+    };
+    for (const dragEl of [el.desktopTitleDragLeft, el.desktopTitleDragArea]) {
+      if (!dragEl) continue;
+      dragEl.addEventListener('mousedown', (e) => {
+        if (e.button === 0 && !e.target.closest('button')) triggerWin('drag');
+      });
+      dragEl.addEventListener('dblclick', (e) => {
+        if (!e.target.closest('button')) triggerWin('max');
+      });
+    }
+    el.winMinBtn?.addEventListener('click', () => triggerWin('min'));
+    el.winMaxBtn?.addEventListener('click', () => triggerWin('max'));
+    el.winCloseBtn?.addEventListener('click', () => triggerWin('close'));
   }
 
   function scrollActiveRowIntoView() {
@@ -3251,10 +3496,25 @@
         renderTikTokAccount(Boolean(d.hasSession), d.account || null);
       } catch {}
     });
-    doomEs.addEventListener('command', (ev) => {
-      if (!doomPlayer.active) return;
+    doomEs.addEventListener('command', async (ev) => {
       try {
         const data = JSON.parse(ev.data);
+        if (data.command === 'openInApp') {
+          setGridView(false);
+          if (data.collectionId && Number.isInteger(data.index)) {
+            if (state.activeCollection?.id === data.collectionId) {
+              await playVideoAt(data.index);
+            } else {
+              await selectCollection(data.collectionId, data.index);
+            }
+            window.focus();
+            showToast(t('doomOpenedInApp') || 'Opened in TT Scroller', 2000);
+          } else if (data.video?.url) {
+            window.open(data.video.url, '_blank', 'noopener');
+          }
+          return;
+        }
+        if (!doomPlayer.active) return;
         if (data.command === 'next') doomStep(1);
         else if (data.command === 'prev') doomStep(-1);
         else if (data.command === 'like') doomToggleLike();

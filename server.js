@@ -59,6 +59,7 @@ const DEFAULT_DOOMSCROLL_CONFIG = {
 
 let store = {
   collections: [],
+  lastCollectionId: null,
   tiktokAccount: null,
   doomscroll: {
     ...DEFAULT_DOOMSCROLL_CONFIG,
@@ -74,6 +75,9 @@ function loadStore() {
       const parsed = JSON.parse(raw);
       if (parsed && Array.isArray(parsed.collections)) {
         store.collections = parsed.collections;
+      }
+      if (parsed && typeof parsed.lastCollectionId === 'string') {
+        store.lastCollectionId = parsed.lastCollectionId;
       }
       if (parsed && parsed.tiktokAccount && typeof parsed.tiktokAccount === 'object') {
         store.tiktokAccount = parsed.tiktokAccount;
@@ -1310,10 +1314,10 @@ function findChromiumBrowser() {
 
 function killAllPipProcessesSync() {
   try {
-    // Gracefully close main windows first so WebView2 flushes TikTok login cookies to disk, then force-stop any stuck ones
+    // Gracefully close PiP/Login windows only (NEVER touch main "TikTok Collection Scroller" desktop window!)
     spawn('powershell', [
       '-NoProfile', '-Command',
-      "$procs = Get-CimInstance Win32_Process | Where-Object { ($_.Name -in @('msedge.exe','chrome.exe') -and $_.CommandLine -like '*pip-profile*') -or ($_.Name -eq 'powershell.exe' -and $_.CommandLine -like '*doomscroll-win32*') -or ($_.Name -eq 'tt-doomscroll-pip.exe') }; foreach ($p in $procs) { try { $gp = Get-Process -Id $p.ProcessId -ErrorAction SilentlyContinue; if ($gp) { $gp.CloseMainWindow() | Out-Null } } catch {} }; Start-Sleep -Milliseconds 600; foreach ($p in $procs) { Stop-Process -Id $p.ProcessId -Force -ErrorAction SilentlyContinue }",
+      "$procs = Get-CimInstance Win32_Process | Where-Object { ($_.Name -in @('msedge.exe','chrome.exe') -and $_.CommandLine -like '*pip-profile*') -or ($_.Name -eq 'powershell.exe' -and $_.CommandLine -like '*doomscroll-win32*') -or ($_.Name -eq 'tt-doomscroll-pip.exe') }; $targets = @(); foreach ($p in $procs) { try { $gp = Get-Process -Id $p.ProcessId -ErrorAction SilentlyContinue; if ($gp -and $gp.MainWindowTitle -ne 'TikTok Collection Scroller') { $targets += $gp; $gp.CloseMainWindow() | Out-Null } } catch {} }; Start-Sleep -Milliseconds 600; foreach ($gp in $targets) { Stop-Process -Id $gp.Id -Force -ErrorAction SilentlyContinue }",
     ], { windowsHide: true, detached: true, stdio: 'ignore' }).unref();
   } catch {}
 }
@@ -1820,6 +1824,15 @@ const server = http.createServer(async (req, res) => {
         doomState.locked = !doomState.locked;
         broadcastDoom('state', getDoomPublicState());
       }
+      if (command === 'openInApp') {
+        broadcastDoom('command', {
+          command: 'openInApp',
+          collectionId: body.collectionId || null,
+          index: Number.isInteger(body.index) ? body.index : null,
+          video: body.video || null,
+        });
+        return sendJson(res, 200, { ok: true, command: 'openInApp' });
+      }
       broadcastDoom('command', { command, locked: doomState.locked });
       return sendJson(res, 200, { ok: true, command, locked: doomState.locked });
     }
@@ -1964,7 +1977,7 @@ const server = http.createServer(async (req, res) => {
           loadingJobId: activeJob ? activeJob.id : null,
         };
       });
-      return sendJson(res, 200, { collections: list });
+      return sendJson(res, 200, { collections: list, lastCollectionId: store.lastCollectionId || null });
     }
 
     // Create or open a collection by URL (or multi-line list of video URLs)
@@ -2068,6 +2081,8 @@ const server = http.createServer(async (req, res) => {
       const col = store.collections[colIdx];
 
       if (req.method === 'GET') {
+        store.lastCollectionId = col.id;
+        scheduleSave();
         const activeJob = Array.from(activeJobs.values()).find(
           (j) => j.collectionId === col.id && j.status === 'loading'
         );
@@ -2079,6 +2094,7 @@ const server = http.createServer(async (req, res) => {
 
       if (req.method === 'PATCH') {
         const body = await readJsonBody(req);
+        store.lastCollectionId = col.id;
         if (Number.isInteger(body.lastIndex) && body.lastIndex >= 0) {
           col.lastIndex = Math.min(body.lastIndex, Math.max(0, col.videos.length - 1));
         }
@@ -2166,6 +2182,67 @@ const server = http.createServer(async (req, res) => {
       return;
     }
 
+    // Fast batch oEmbed metadata enrichment (real video titles + thumbnails for imported lists & Grid view)
+    const enrichMatch = pathname.match(/^\/api\/collections\/([^/]+)\/enrich-meta$/);
+    if (req.method === 'POST' && enrichMatch) {
+      const colId = decodeURIComponent(enrichMatch[1]);
+      const col = store.collections.find((c) => c.id === colId);
+      if (!col) return sendJson(res, 404, { error: 'Collection not found' });
+      const body = await readJsonBody(req);
+      const rawIndices = Array.isArray(body.indices) ? body.indices : [];
+      const indices = rawIndices
+        .map((n) => Number(n))
+        .filter((n) => Number.isInteger(n) && n >= 0 && n < col.videos.length)
+        .slice(0, 16);
+
+      const updated = [];
+      let dirty = false;
+      const queue = [...indices];
+      const worker = async () => {
+        while (queue.length > 0) {
+          const idx = queue.shift();
+          const v = col.videos[idx];
+          if (!v || !v.url) continue;
+          const isPlaceholder = !v.title || /^(Video|Видео)\s*#\d+$/i.test(v.title.trim());
+          if (!isPlaceholder && v.thumbnail) continue;
+          if (v._oembedTried && (Date.now() - v._oembedTried) < 10 * 60 * 1000) continue;
+          v._oembedTried = Date.now();
+          try {
+            const oe = await fetchJsonUrl(`https://www.tiktok.com/oembed?url=${encodeURIComponent(v.url)}`);
+            if (oe && (oe.title || oe.thumbnail_url || oe.author_name)) {
+              if (oe.title && isPlaceholder) {
+                v.title = String(oe.title).trim();
+                if (!v.description) v.description = v.title;
+              }
+              if (oe.author_unique_id && !v.author) {
+                v.author = String(oe.author_unique_id).replace(/^@/, '').trim();
+              }
+              if (oe.author_name && !v.authorName) {
+                v.authorName = String(oe.author_name).trim();
+              }
+              if (oe.thumbnail_url && !v.thumbnail) {
+                v.thumbnail = String(oe.thumbnail_url).trim();
+              }
+              dirty = true;
+              updated.push({
+                index: idx,
+                title: v.title,
+                description: v.description,
+                author: v.author,
+                authorName: v.authorName,
+                thumbnail: v.thumbnail,
+              });
+            }
+          } catch {
+            // Private/deleted video - skip quietly
+          }
+        }
+      };
+      await Promise.all([worker(), worker(), worker(), worker()]);
+      if (dirty) scheduleSave();
+      return sendJson(res, 200, { ok: true, updated });
+    }
+
     // Fetch video comments on demand (only when user opens comments drawer)
     const commentsMatch = pathname.match(/^\/api\/collections\/([^/]+)\/video\/(\d+)\/comments$/);
     if (req.method === 'GET' && commentsMatch) {
@@ -2196,7 +2273,8 @@ const server = http.createServer(async (req, res) => {
       }
       const video = col.videos[idx];
 
-      // Save progress automatically
+      // Save progress automatically (collection + video index)
+      store.lastCollectionId = col.id;
       col.lastIndex = idx;
       scheduleSave();
 
@@ -2205,10 +2283,12 @@ const server = http.createServer(async (req, res) => {
 
       try {
         const resolved = await resolveVideoStream(video, col.cookiesBrowser, col.cookiesFile);
-        // Enrich stored metadata if it was sparse
+        // Enrich stored metadata if it was sparse or placeholder "Video #N"
         if (resolved.meta) {
           if (resolved.meta.description && !video.description) video.description = resolved.meta.description;
-          if (resolved.meta.title && (!video.title || video.title.startsWith('Видео #'))) video.title = resolved.meta.title;
+          const isPlaceholderTitle = !video.title || /^(Video|Видео)\s*#\d+$/i.test(video.title.trim());
+          if (resolved.meta.title && isPlaceholderTitle) video.title = resolved.meta.title;
+          else if (resolved.meta.description && isPlaceholderTitle) video.title = resolved.meta.description;
           if (resolved.meta.author && !video.author) video.author = resolved.meta.author;
           if (resolved.meta.authorName && !video.authorName) video.authorName = resolved.meta.authorName;
           if (resolved.meta.duration && !video.duration) video.duration = resolved.meta.duration;

@@ -13,14 +13,17 @@
     photoDots: document.getElementById('pipPhotoDots'),
     loading: document.getElementById('pipLoading'),
     flash: document.getElementById('pipFlash'),
-    lockPill: document.getElementById('pipLockPill'),
     sourceBadge: document.getElementById('pipSourceBadge'),
     opacitySlider: document.getElementById('pipOpacitySlider'),
     autoBtn: document.getElementById('pipAutoBtn'),
+    openAppBtn: document.getElementById('pipOpenAppBtn'),
     lockBtn: document.getElementById('pipLockBtn'),
     closeBtn: document.getElementById('pipCloseBtn'),
     author: document.getElementById('pipAuthor'),
+    indexBadge: document.getElementById('pipIndexBadge'),
     caption: document.getElementById('pipCaption'),
+    progressTrack: document.getElementById('pipProgressTrack'),
+    progressFill: document.getElementById('pipProgressFill'),
     prevBtn: document.getElementById('pipPrevBtn'),
     playBtn: document.getElementById('pipPlayBtn'),
     nextBtn: document.getElementById('pipNextBtn'),
@@ -121,22 +124,49 @@
     }, 3500);
   }
 
-  function forceVideoCompositorSync() {
-    // Forces WebView2 DirectComposition swapchain to match full window bounds immediately
+  let revealFallbackTimer = null;
+  function revealVideoCleanly(reqId) {
+    if (reqId !== state.loadReqId || state.mediaMode !== 'video') return;
+    if (el.video.videoWidth === 0 || el.video.videoHeight === 0) return;
+    clearTimeout(revealFallbackTimer);
+    // Force WebView2 DirectComposition swapchain to commit full-window bounds BEFORE fading in!
+    el.video.style.width = '99.9%';
+    void el.video.offsetWidth;
+    el.video.style.width = '100%';
     el.video.style.transform = 'translateZ(0) scale(1.0001)';
     requestAnimationFrame(() => {
+      if (reqId !== state.loadReqId) return;
       el.video.style.transform = 'translateZ(0)';
-      el.video.classList.remove('is-loading');
+      requestAnimationFrame(() => {
+        if (reqId !== state.loadReqId) return;
+        el.loading.hidden = true;
+        el.video.classList.remove('is-loading');
+      });
     });
   }
 
+  function scheduleVideoReveal(reqId) {
+    clearTimeout(revealFallbackTimer);
+    if (typeof el.video.requestVideoFrameCallback === 'function') {
+      el.video.requestVideoFrameCallback(() => revealVideoCleanly(reqId));
+    }
+    revealFallbackTimer = setTimeout(() => {
+      if (reqId === state.loadReqId && state.mediaMode === 'video') {
+        el.loading.hidden = true;
+        el.video.classList.remove('is-loading');
+      }
+    }, 650);
+  }
+
   function releasePipMedia() {
+    clearTimeout(revealFallbackTimer);
     stopPhotoAutoTimer();
     el.video.classList.add('is-loading');
     el.video.pause();
     el.video.removeAttribute('src');
     el.video.load();
     el.video.hidden = false;
+    if (el.progressFill) el.progressFill.style.width = '0%';
 
     state.mediaMode = 'video';
     state.photoImages = [];
@@ -192,8 +222,8 @@
   function applyLockUI(locked) {
     state.locked = Boolean(locked);
     el.shell.classList.toggle('is-locked', state.locked);
-    el.lockPill.hidden = !state.locked;
     el.lockBtn.textContent = state.locked ? '🔒' : '🔓';
+    el.lockBtn.classList.toggle('is-locked-btn', state.locked);
   }
 
   async function apiJson(url, options = {}) {
@@ -270,6 +300,12 @@
     el.loading.hidden = false;
     el.author.textContent = item.author ? `@${item.author}` : (item.authorName || '@tiktok');
     el.caption.textContent = item.title || item.description || '';
+    if (el.indexBadge) {
+      el.indexBadge.hidden = !state.activeCollection;
+      if (state.activeCollection) {
+        el.indexBadge.textContent = `${idx + 1} / ${state.items.length}`;
+      }
+    }
     updateLikeBtn(Boolean(item.liked));
 
     // Abort previous video/photo immediately to keep RAM flat
@@ -320,8 +356,10 @@
     if (reqId !== state.loadReqId || !streamUrl) return;
     el.video.src = streamUrl;
     el.video.loop = !state.config.autoScroll;
+    scheduleVideoReveal(reqId);
     el.video.play().catch(() => {
       el.loading.hidden = true;
+      el.video.classList.remove('is-loading');
       updatePlayBtn();
     });
   }
@@ -395,21 +433,32 @@
   // -------------------------------------------------------------------------
   // Video & Local UI Events
   // -------------------------------------------------------------------------
-  el.video.addEventListener('loadedmetadata', () => {
-    if (state.mediaMode === 'video') forceVideoCompositorSync();
-  });
   el.video.addEventListener('loadeddata', () => {
-    if (state.mediaMode === 'video') forceVideoCompositorSync();
+    if (state.mediaMode === 'video' && typeof el.video.requestVideoFrameCallback !== 'function') {
+      revealVideoCleanly(state.loadReqId);
+    }
   });
   el.video.addEventListener('playing', () => {
-    el.loading.hidden = true;
-    forceVideoCompositorSync();
     updatePlayBtn();
+    if (state.mediaMode === 'video' && typeof el.video.requestVideoFrameCallback !== 'function') {
+      revealVideoCleanly(state.loadReqId);
+    }
   });
-  el.video.addEventListener('canplay', () => {
-    el.loading.hidden = true;
-    forceVideoCompositorSync();
+  el.video.addEventListener('timeupdate', () => {
+    if (el.progressFill && el.video.duration > 0) {
+      const pct = Math.min(100, Math.max(0, (el.video.currentTime / el.video.duration) * 100));
+      el.progressFill.style.width = `${pct}%`;
+    }
   });
+  if (el.progressTrack) {
+    el.progressTrack.addEventListener('click', (e) => {
+      e.stopPropagation();
+      if (state.mediaMode !== 'video' || !el.video.duration) return;
+      const r = el.progressTrack.getBoundingClientRect();
+      const ratio = Math.min(1, Math.max(0, (e.clientX - r.left) / r.width));
+      el.video.currentTime = ratio * el.video.duration;
+    });
+  }
   el.video.addEventListener('pause', updatePlayBtn);
   el.video.addEventListener('ended', () => {
     if (state.config.autoScroll) {
@@ -496,6 +545,24 @@
       body: JSON.stringify({ autoScroll: nextVal }),
     }).catch(() => {});
   });
+
+  if (el.openAppBtn) {
+    el.openAppBtn.addEventListener('click', async (e) => {
+      e.stopPropagation();
+      const item = state.items[state.index];
+      if (!item) return;
+      await apiJson('/api/doomscroll/command', {
+        method: 'POST',
+        body: JSON.stringify({
+          command: 'openInApp',
+          collectionId: state.activeCollection?.id || null,
+          index: state.index,
+          video: item,
+        }),
+      }).catch(() => {});
+      flash('Opened in TT Scroller');
+    });
+  }
 
   el.lockBtn.addEventListener('click', async () => {
     await apiJson('/api/doomscroll/command', {

@@ -1153,6 +1153,7 @@ fn main() {
     let base_url = format!("http://127.0.0.1:{}", port);
     let target_url = env::var("TT_PIP_URL").unwrap_or_else(|_| format!("{}/pip.html", base_url));
     let login_mode = env::var("TT_LOGIN_MODE").unwrap_or_default() == "1";
+    let app_mode = env::var("TT_APP_MODE").unwrap_or_default() == "1";
     let webview_data_dir = env::var("TT_WEBVIEW_DATA_DIR").ok().filter(|s| !s.trim().is_empty());
 
     tauri::Builder::default()
@@ -1165,6 +1166,80 @@ fn main() {
 
             if let Some(dir) = webview_data_dir {
                 builder = builder.data_directory(PathBuf::from(dir));
+            }
+
+            if app_mode {
+                let listener = std::net::TcpListener::bind("127.0.0.1:0").ok();
+                let ctrl_port = listener
+                    .as_ref()
+                    .and_then(|l| l.local_addr().ok())
+                    .map(|a| a.port())
+                    .unwrap_or(0);
+                let init_js = format!(
+                    "window.__ttDesktop=true;window.__ttWinCtrl=function(a){{fetch('http://127.0.0.1:{}/'+a,{{mode:'no-cors'}}).catch(function(){{}});}};",
+                    ctrl_port
+                );
+                let window = builder
+                    .title("TikTok Collection Scroller")
+                    .inner_size(1280.0, 820.0)
+                    .min_inner_size(760.0, 540.0)
+                    .decorations(false)
+                    .transparent(false)
+                    .always_on_top(false)
+                    .skip_taskbar(false)
+                    .resizable(true)
+                    .shadow(true)
+                    .center()
+                    .initialization_script(&init_js)
+                    .build()?;
+
+                #[cfg(windows)]
+                {
+                    if let Ok(hwnd) = window.hwnd() {
+                        unsafe {
+                            use windows_sys::Win32::Graphics::Dwm::{
+                                DwmSetWindowAttribute, DWMWA_WINDOW_CORNER_PREFERENCE,
+                            };
+                            let pref: i32 = 2; // DWMWCP_ROUND
+                            let _ = DwmSetWindowAttribute(
+                                hwnd.0 as windows_sys::Win32::Foundation::HWND,
+                                DWMWA_WINDOW_CORNER_PREFERENCE as u32,
+                                &pref as *const i32 as *const std::ffi::c_void,
+                                std::mem::size_of::<i32>() as u32,
+                            );
+                        }
+                    }
+                }
+
+                if let Some(tcp) = listener {
+                    let win_ctrl = window.clone();
+                    thread::spawn(move || {
+                        use std::io::{Read, Write};
+                        for stream in tcp.incoming().flatten() {
+                            let mut s = stream;
+                            let mut buf = [0u8; 256];
+                            if let Ok(n) = s.read(&mut buf) {
+                                let req = String::from_utf8_lossy(&buf[..n]);
+                                let first = req.lines().next().unwrap_or("");
+                                if first.contains("/drag") {
+                                    let _ = win_ctrl.start_dragging();
+                                } else if first.contains("/min") {
+                                    let _ = win_ctrl.minimize();
+                                } else if first.contains("/max") {
+                                    if win_ctrl.is_maximized().unwrap_or(false) {
+                                        let _ = win_ctrl.unmaximize();
+                                    } else {
+                                        let _ = win_ctrl.maximize();
+                                    }
+                                } else if first.contains("/close") {
+                                    let _ = win_ctrl.close();
+                                }
+                            }
+                            let _ = s.write_all(b"HTTP/1.1 204 No Content\r\nConnection: close\r\n\r\n");
+                        }
+                    });
+                }
+                return Ok(());
             }
 
             if login_mode {

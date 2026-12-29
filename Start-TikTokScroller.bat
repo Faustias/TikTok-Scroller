@@ -19,6 +19,16 @@ if errorlevel 1 (
 )
 
 :launch
+set "TAURI_APP=%~dp0pip-tauri\tt-doomscroll-pip.exe"
+if exist "%TAURI_APP%" (
+    set "TT_APP_MODE=1"
+    set "TT_PORT=%PORT%"
+    set "TT_PIP_URL=%URL%/?desktop=1"
+    set "TT_WEBVIEW_DATA_DIR=%~dp0data\tauri-app-profile"
+    start "" "%TAURI_APP%"
+    goto :eof
+)
+
 set "EDGE=%ProgramFiles(x86)%\Microsoft\Edge\Application\msedge.exe"
 if not exist "%EDGE%" set "EDGE=%ProgramFiles%\Microsoft\Edge\Application\msedge.exe"
 
@@ -27,11 +37,11 @@ if not exist "%CHROME%" set "CHROME=%ProgramFiles(x86)%\Google\Chrome\Applicatio
 if not exist "%CHROME%" set "CHROME=%LocalAppData%\Google\Chrome\Application\chrome.exe"
 
 if exist "%EDGE%" (
-    start "" "%EDGE%" --app="%URL%" --window-size=1180,860
+    start "" "%EDGE%" --app="%URL%" --window-size=1280,820
     goto :eof
 )
 if exist "%CHROME%" (
-    start "" "%CHROME%" --app="%URL%" --window-size=1180,860
+    start "" "%CHROME%" --app="%URL%" --window-size=1280,820
     goto :eof
 )
 
