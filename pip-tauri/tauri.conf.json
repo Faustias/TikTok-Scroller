@@ -15,23 +15,7 @@
   },
   "app": {
     "withGlobalTauri": false,
-    "windows": [
-      {
-        "label": "main",
-        "title": "TT DoomScroll PiP",
-        "url": "http://127.0.0.1:47832/pip.html",
-        "width": 320,
-        "height": 568,
-        "x": 80,
-        "y": 80,
-        "decorations": false,
-        "transparent": true,
-        "alwaysOnTop": true,
-        "skipTaskbar": true,
-        "resizable": true,
-        "shadow": false
-      }
-    ],
+    "windows": [],
     "security": {
       "csp": null
     }

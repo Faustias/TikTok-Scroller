@@ -1024,7 +1024,7 @@ function setCorsForImport(req, res) {
   const origin = req.headers.origin || '';
   if (origin === 'https://www.tiktok.com' || origin === 'https://tiktok.com' || origin === `http://${HOST}:${PORT}`) {
     res.setHeader('Access-Control-Allow-Origin', origin);
-    res.setHeader('Access-Control-Allow-Methods', 'POST, OPTIONS');
+    res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
     res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
     res.setHeader('Access-Control-Allow-Private-Network', 'true');
   }
@@ -1300,6 +1300,8 @@ function launchTauriPip() {
 
   const isTikTokLive = store.doomscroll.source === 'tiktok-live';
   const targetUrl = isTikTokLive ? 'https://www.tiktok.com/foryou' : `http://${HOST}:${PORT}/pip.html`;
+  const webviewDataDir = path.join(DATA_DIR, 'tauri-webview-profile');
+  fs.mkdirSync(webviewDataDir, { recursive: true });
 
   doomState.running = true;
   doomState.locked = false;
@@ -1312,6 +1314,7 @@ function launchTauriPip() {
       ...process.env,
       TT_PORT: String(PORT),
       TT_PIP_URL: targetUrl,
+      TT_WEBVIEW_DATA_DIR: webviewDataDir,
     },
   });
   doomState.helperProc = proc;
@@ -1480,8 +1483,8 @@ const server = http.createServer(async (req, res) => {
   const pathname = urlObj.pathname;
 
   try {
-    // CORS preflight for TikTok browser capture script -> /api/import/videos
-    if (req.method === 'OPTIONS' && pathname === '/api/import/videos') {
+    // CORS preflight for TikTok browser capture script & clean TikTok PiP SSE/close
+    if (req.method === 'OPTIONS' && (pathname === '/api/import/videos' || pathname === '/api/doomscroll/events' || pathname === '/api/doomscroll/close')) {
       setCorsForImport(req, res);
       res.writeHead(204);
       res.end();
@@ -1558,16 +1561,36 @@ const server = http.createServer(async (req, res) => {
       return sendJson(res, 200, { ok: true, collections: store.collections.length, version: getAppVersion() });
     }
 
-    // TikTok Account Login (opens real browser window with persistent data/pip-profile)
+    // TikTok Account Login (uses shared Tauri WebView2 profile when Rust PiP is installed, else Edge/Chrome)
     if (req.method === 'GET' && pathname === '/api/tiktok/account') {
-      const profileDir = path.join(DATA_DIR, 'pip-profile');
-      const cookieDb = path.join(profileDir, 'Default', 'Network', 'Cookies');
-      const cookieDbAlt = path.join(profileDir, 'Default', 'Cookies');
-      const hasSession = fs.existsSync(cookieDb) || fs.existsSync(cookieDbAlt);
-      return sendJson(res, 200, { ok: true, hasSession });
+      const tauriProfile = path.join(DATA_DIR, 'tauri-webview-profile');
+      const edgeProfile = path.join(DATA_DIR, 'pip-profile');
+      const hasTauriSession = fs.existsSync(path.join(tauriProfile, 'EBWebView', 'Default', 'Network', 'Cookies'))
+        || fs.existsSync(path.join(tauriProfile, 'EBWebView', 'Default', 'Cookies'));
+      const hasEdgeSession = fs.existsSync(path.join(edgeProfile, 'Default', 'Network', 'Cookies'))
+        || fs.existsSync(path.join(edgeProfile, 'Default', 'Cookies'));
+      return sendJson(res, 200, { ok: true, hasSession: hasTauriSession || hasEdgeSession });
     }
 
     if (req.method === 'POST' && pathname === '/api/tiktok/login') {
+      const tauriExe = findTauriPipExe();
+      if (tauriExe) {
+        const webviewDataDir = path.join(DATA_DIR, 'tauri-webview-profile');
+        fs.mkdirSync(webviewDataDir, { recursive: true });
+        spawn(tauriExe, [], {
+          detached: true,
+          stdio: 'ignore',
+          cwd: path.dirname(tauriExe),
+          env: {
+            ...process.env,
+            TT_LOGIN_MODE: '1',
+            TT_PIP_URL: 'https://www.tiktok.com/login',
+            TT_WEBVIEW_DATA_DIR: webviewDataDir,
+          },
+        }).unref();
+        return sendJson(res, 200, { ok: true, engine: 'tauri-rust' });
+      }
+
       const browserPath = findChromiumBrowser();
       if (!browserPath) {
         return sendJson(res, 500, { error: 'Microsoft Edge or Google Chrome not found.' });
@@ -1582,7 +1605,7 @@ const server = http.createServer(async (req, res) => {
         '--no-default-browser-check',
         '--new-window',
       ], { detached: true, stdio: 'ignore' }).unref();
-      return sendJson(res, 200, { ok: true });
+      return sendJson(res, 200, { ok: true, engine: 'chromium' });
     }
 
     if (req.method === 'POST' && pathname === '/api/tiktok/logout') {
@@ -1590,10 +1613,9 @@ const server = http.createServer(async (req, res) => {
         doomState.closeRequested = true;
         broadcastDoom('command', { command: 'close' });
       }
-      const profileDir = path.join(DATA_DIR, 'pip-profile');
-      try {
-        fs.rmSync(profileDir, { recursive: true, force: true });
-      } catch {}
+      for (const dir of [path.join(DATA_DIR, 'tauri-webview-profile'), path.join(DATA_DIR, 'pip-profile')]) {
+        try { fs.rmSync(dir, { recursive: true, force: true }); } catch {}
+      }
       return sendJson(res, 200, { ok: true, hasSession: false });
     }
 
@@ -1658,6 +1680,7 @@ const server = http.createServer(async (req, res) => {
     }
 
     if (req.method === 'POST' && pathname === '/api/doomscroll/close') {
+      setCorsForImport(req, res);
       doomState.closeRequested = true;
       doomState.running = false;
       doomState.locked = false;
@@ -1704,6 +1727,7 @@ const server = http.createServer(async (req, res) => {
     }
 
     if (req.method === 'GET' && pathname === '/api/doomscroll/events') {
+      setCorsForImport(req, res);
       res.writeHead(200, {
         'Content-Type': 'text/event-stream; charset=utf-8',
         'Cache-Control': 'no-cache',

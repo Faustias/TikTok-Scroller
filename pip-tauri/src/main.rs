@@ -3,9 +3,10 @@
 use serde::Deserialize;
 use std::collections::HashMap;
 use std::env;
+use std::path::PathBuf;
 use std::thread;
 use std::time::Duration;
-use tauri::Manager;
+use tauri::{WebviewUrl, WebviewWindowBuilder};
 
 #[derive(Debug, Deserialize, Default, Clone)]
 #[serde(rename_all = "camelCase")]
@@ -452,26 +453,314 @@ mod win {
     }
 }
 
+fn build_tiktok_clean_script(base_url: &str) -> String {
+    let tpl = r#"
+(() => {
+  if (window.__ttCleanPipInit) return;
+  window.__ttCleanPipInit = true;
+  const BASE = '__BASE_URL__';
+  let autoScroll = true;
+  let isLocked = false;
+
+  const injectCss = () => {
+    if (document.getElementById('__tt-clean-pip-css')) return;
+    const style = document.createElement('style');
+    style.id = '__tt-clean-pip-css';
+    style.textContent = `
+      html, body {
+        margin: 0 !important;
+        padding: 0 !important;
+        background: #000 !important;
+        overflow: hidden !important;
+        scrollbar-width: none !important;
+      }
+      ::-webkit-scrollbar { display: none !important; }
+      [data-e2e="nav-side-bar"],
+      [class*="SideNav"],
+      [class*="DivSideNavContainer"],
+      [class*="DivSideBar"],
+      [class*="Header"],
+      [class*="TopBar"],
+      [class*="DownloadApp"],
+      [class*="GetApp"],
+      [class*="Promo"],
+      [class*="LoginBanner"],
+      [class*="BottomBanner"],
+      [class*="DivActionItemContainer"],
+      [class*="SectionActionBarContainer"],
+      [class*="DivFloating"],
+      [data-e2e="feed-follow"],
+      aside, header, nav {
+        display: none !important;
+        width: 0 !important;
+        height: 0 !important;
+        pointer-events: none !important;
+      }
+      main, [id="main-content-homepage_hot"], [class*="DivBodyContainer"], [class*="DivMainContainer"] {
+        margin: 0 !important;
+        padding: 0 !important;
+        left: 0 !important;
+        width: 100vw !important;
+        max-width: 100vw !important;
+        background: #000 !important;
+      }
+      [data-e2e="recommend-list-item-container"],
+      [class*="DivItemContainer"],
+      [class*="DivVideoContainer"],
+      [class*="DivPlayerContainer"],
+      [class*="DivMediaCard"] {
+        margin: 0 !important;
+        padding: 0 !important;
+        width: 100vw !important;
+        height: 100vh !important;
+        max-width: 100vw !important;
+        max-height: 100vh !important;
+        border-radius: 0 !important;
+        background: #000 !important;
+      }
+      video {
+        width: 100vw !important;
+        height: 100vh !important;
+        object-fit: contain !important;
+        background: #000 !important;
+      }
+      #__tt-pip-flash {
+        position: fixed;
+        top: 50%;
+        left: 50%;
+        transform: translate(-50%, -50%) scale(0.9);
+        z-index: 2147483647;
+        padding: 8px 14px;
+        border-radius: 999px;
+        background: rgba(12, 14, 20, 0.82);
+        border: 1px solid rgba(255, 255, 255, 0.2);
+        color: #fff;
+        font: 700 13px system-ui, sans-serif;
+        opacity: 0;
+        pointer-events: none;
+        transition: opacity 0.18s, transform 0.18s;
+      }
+      #__tt-pip-flash.show {
+        opacity: 1;
+        transform: translate(-50%, -50%) scale(1);
+      }
+      #__tt-pip-lock {
+        position: fixed;
+        top: 8px;
+        right: 8px;
+        z-index: 2147483647;
+        padding: 3px 8px;
+        border-radius: 999px;
+        background: rgba(254, 44, 85, 0.82);
+        color: #fff;
+        font: 700 10px system-ui, sans-serif;
+        pointer-events: none;
+        display: none;
+      }
+      #__tt-pip-close {
+        position: fixed;
+        top: 8px;
+        right: 8px;
+        z-index: 2147483647;
+        width: 26px;
+        height: 26px;
+        border-radius: 8px;
+        border: 1px solid rgba(255, 255, 255, 0.22);
+        background: rgba(17, 19, 27, 0.78);
+        color: #fff;
+        font: 700 13px system-ui, sans-serif;
+        cursor: pointer;
+        opacity: 0;
+        transition: opacity 0.15s;
+      }
+      body:hover #__tt-pip-close { opacity: 1; }
+      body.__tt-locked #__tt-pip-close { display: none !important; }
+      body.__tt-locked #__tt-pip-lock { display: block !important; }
+    `;
+    (document.head || document.documentElement).appendChild(style);
+  };
+
+  let flashEl = null;
+  let flashTimer = null;
+  const flash = (msg) => {
+    if (!flashEl) return;
+    flashEl.textContent = msg;
+    flashEl.classList.add('show');
+    clearTimeout(flashTimer);
+    flashTimer = setTimeout(() => flashEl.classList.remove('show'), 900);
+  };
+
+  const ensureHud = () => {
+    if (!document.body || document.getElementById('__tt-pip-flash')) return;
+    flashEl = document.createElement('div');
+    flashEl.id = '__tt-pip-flash';
+    const lockEl = document.createElement('div');
+    lockEl.id = '__tt-pip-lock';
+    lockEl.textContent = '🔒 LOCKED';
+    const closeBtn = document.createElement('button');
+    closeBtn.id = '__tt-pip-close';
+    closeBtn.type = 'button';
+    closeBtn.textContent = '✕';
+    closeBtn.onclick = () => {
+      fetch(BASE + '/api/doomscroll/close', { method: 'POST' }).catch(() => {});
+    };
+    document.body.append(flashEl, lockEl, closeBtn);
+  };
+
+  const getActiveVideo = () => {
+    const vids = Array.from(document.querySelectorAll('video'));
+    let best = null;
+    let bestArea = -1;
+    for (const v of vids) {
+      const r = v.getBoundingClientRect();
+      const visH = Math.max(0, Math.min(r.bottom, window.innerHeight) - Math.max(r.top, 0));
+      const visW = Math.max(0, Math.min(r.right, window.innerWidth) - Math.max(r.left, 0));
+      const area = visH * visW;
+      if (area > bestArea) { bestArea = area; best = v; }
+    }
+    return best;
+  };
+
+  const sendKey = (key, keyCode) => {
+    const ev = new KeyboardEvent('keydown', { key, code: key, keyCode, which: keyCode, bubbles: true, cancelable: true });
+    document.dispatchEvent(ev);
+    window.dispatchEvent(ev);
+  };
+
+  const goNext = () => {
+    const btn = document.querySelector('button[data-e2e="arrow-right"], button[aria-label*="next" i]');
+    if (btn) btn.click();
+    else sendKey('ArrowDown', 40);
+  };
+
+  const goPrev = () => {
+    const btn = document.querySelector('button[data-e2e="arrow-left"], button[aria-label*="previous" i]');
+    if (btn) btn.click();
+    else sendKey('ArrowUp', 38);
+  };
+
+  const triggerLike = () => {
+    const v = getActiveVideo();
+    const container = v?.closest('[data-e2e="recommend-list-item-container"], article, [class*="DivItemContainer"]') || document;
+    const likeBtn = container.querySelector('[data-e2e="like-icon"], [data-e2e="browse-like-icon"], button[aria-label*="Like" i], button[aria-label*="Нравится" i]');
+    if (likeBtn) {
+      (likeBtn.closest('button') || likeBtn).click();
+    } else {
+      sendKey('l', 76);
+    }
+    flash('♥ Liked');
+  };
+
+  const togglePlay = () => {
+    const v = getActiveVideo();
+    if (!v) return;
+    if (v.paused) { v.play().catch(() => {}); flash('▶'); }
+    else { v.pause(); flash('❚❚'); }
+  };
+
+  // Auto-scroll hook on active video
+  const hookedVideos = new WeakSet();
+  setInterval(() => {
+    injectCss();
+    ensureHud();
+    const v = getActiveVideo();
+    if (!v) return;
+    v.loop = !autoScroll;
+    if (!hookedVideos.has(v)) {
+      hookedVideos.add(v);
+      v.addEventListener('ended', () => {
+        if (autoScroll) goNext();
+      });
+    }
+  }, 500);
+
+  // Connect to local DoomScroll SSE for global hotkeys & state
+  try {
+    const es = new EventSource(BASE + '/api/doomscroll/events');
+    es.addEventListener('state', (ev) => {
+      try {
+        const st = JSON.parse(ev.data);
+        autoScroll = Boolean(st.config?.autoScroll ?? true);
+        isLocked = Boolean(st.locked);
+        document.body?.classList.toggle('__tt-locked', isLocked);
+      } catch {}
+    });
+    es.addEventListener('command', (ev) => {
+      try {
+        const d = JSON.parse(ev.data);
+        if (d.command === 'next') goNext();
+        else if (d.command === 'prev') goPrev();
+        else if (d.command === 'like') triggerLike();
+        else if (d.command === 'playPause') togglePlay();
+        else if (d.command === 'toggleLock') {
+          isLocked = Boolean(d.locked);
+          document.body?.classList.toggle('__tt-locked', isLocked);
+          flash(isLocked ? '🔒 Locked' : '🔓 Unlocked');
+        }
+      } catch {}
+    });
+  } catch {}
+})();
+"#;
+    tpl.replace("__BASE_URL__", base_url)
+}
+
 fn main() {
     let port = env::var("TT_PORT").unwrap_or_else(|_| "47832".to_string());
     let base_url = format!("http://127.0.0.1:{}", port);
     let target_url = env::var("TT_PIP_URL").unwrap_or_else(|_| format!("{}/pip.html", base_url));
+    let login_mode = env::var("TT_LOGIN_MODE").unwrap_or_default() == "1";
+    let webview_data_dir = env::var("TT_WEBVIEW_DATA_DIR").ok().filter(|s| !s.trim().is_empty());
 
     tauri::Builder::default()
         .setup(move |app| {
-            if let Some(window) = app.get_webview_window("main") {
-                if let Ok(parsed) = target_url.parse() {
-                    let _ = window.navigate(parsed);
-                }
-                #[cfg(windows)]
-                {
-                    if let Ok(hwnd) = window.hwnd() {
-                        let hwnd_raw = hwnd.0 as isize;
-                        let url_clone = base_url.clone();
-                        thread::spawn(move || {
-                            win::run_controller_loop(hwnd_raw, url_clone);
-                        });
-                    }
+            let parsed_url: tauri::Url = target_url
+                .parse()
+                .unwrap_or_else(|_| format!("{}/pip.html", base_url).parse().unwrap());
+
+            let mut builder = WebviewWindowBuilder::new(app, "main", WebviewUrl::External(parsed_url));
+
+            if let Some(dir) = webview_data_dir {
+                builder = builder.data_directory(PathBuf::from(dir));
+            }
+
+            if login_mode {
+                let _ = builder
+                    .title("TikTok Login - TT Scroller")
+                    .inner_size(480.0, 720.0)
+                    .decorations(true)
+                    .always_on_top(false)
+                    .center()
+                    .build()?;
+                return Ok(());
+            }
+
+            let is_tiktok_site = target_url.contains("tiktok.com");
+            builder = builder
+                .title("TT DoomScroll PiP")
+                .inner_size(320.0, 568.0)
+                .position(80.0, 80.0)
+                .decorations(false)
+                .transparent(true)
+                .always_on_top(true)
+                .skip_taskbar(true)
+                .resizable(true)
+                .shadow(false);
+
+            if is_tiktok_site {
+                builder = builder.initialization_script(&build_tiktok_clean_script(&base_url));
+            }
+
+            let window = builder.build()?;
+
+            #[cfg(windows)]
+            {
+                if let Ok(hwnd) = window.hwnd() {
+                    let hwnd_raw = hwnd.0 as isize;
+                    let url_clone = base_url.clone();
+                    thread::spawn(move || {
+                        win::run_controller_loop(hwnd_raw, url_clone);
+                    });
                 }
             }
             Ok(())
