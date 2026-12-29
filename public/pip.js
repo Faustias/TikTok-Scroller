@@ -121,8 +121,18 @@
     }, 3500);
   }
 
+  function forceVideoCompositorSync() {
+    // Forces WebView2 DirectComposition swapchain to match full window bounds immediately
+    el.video.style.transform = 'translateZ(0) scale(1.0001)';
+    requestAnimationFrame(() => {
+      el.video.style.transform = 'translateZ(0)';
+      el.video.classList.remove('is-loading');
+    });
+  }
+
   function releasePipMedia() {
     stopPhotoAutoTimer();
+    el.video.classList.add('is-loading');
     el.video.pause();
     el.video.removeAttribute('src');
     el.video.load();
@@ -385,12 +395,20 @@
   // -------------------------------------------------------------------------
   // Video & Local UI Events
   // -------------------------------------------------------------------------
+  el.video.addEventListener('loadedmetadata', () => {
+    if (state.mediaMode === 'video') forceVideoCompositorSync();
+  });
+  el.video.addEventListener('loadeddata', () => {
+    if (state.mediaMode === 'video') forceVideoCompositorSync();
+  });
   el.video.addEventListener('playing', () => {
     el.loading.hidden = true;
+    forceVideoCompositorSync();
     updatePlayBtn();
   });
   el.video.addEventListener('canplay', () => {
     el.loading.hidden = true;
+    forceVideoCompositorSync();
   });
   el.video.addEventListener('pause', updatePlayBtn);
   el.video.addEventListener('ended', () => {
