@@ -1390,6 +1390,11 @@
   }
   if (el.gridView) {
     el.gridView.addEventListener('scroll', () => renderGridRows(), { passive: true });
+    if (typeof ResizeObserver === 'function') {
+      new ResizeObserver(() => {
+        if (state.gridMode) renderGridRows();
+      }).observe(el.gridView);
+    }
     window.addEventListener('resize', () => {
       if (state.gridMode) renderGridRows();
     });
