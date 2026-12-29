@@ -38,19 +38,44 @@ mod win {
     use super::*;
     use std::ffi::c_void;
     use std::mem::size_of;
-    use windows_sys::Win32::Foundation::{HWND, POINT, RECT};
+    use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
+    use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
     use windows_sys::Win32::Graphics::Dwm::{DwmSetWindowAttribute, DWMWA_WINDOW_CORNER_PREFERENCE};
     use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
         GetAsyncKeyState, RegisterHotKey, UnregisterHotKey, MOD_ALT, MOD_CONTROL, MOD_NOREPEAT,
         MOD_SHIFT, MOD_WIN, VK_LBUTTON, VK_RBUTTON,
     };
     use windows_sys::Win32::UI::WindowsAndMessaging::{
-        GetCursorPos, GetWindowLongPtrW, GetWindowRect, IsIconic, IsWindow, IsWindowVisible,
-        PeekMessageW, PostMessageW, SetLayeredWindowAttributes, SetWindowLongPtrW, SetWindowPos,
-        ShowWindow, GWL_EXSTYLE, HWND_TOPMOST, LWA_ALPHA, MSG, PM_REMOVE, SWP_FRAMECHANGED,
-        SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SW_SHOWNOACTIVATE, WM_CLOSE, WM_HOTKEY,
-        WS_EX_APPWINDOW, WS_EX_LAYERED, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT,
+        CallNextHookEx, GetCursorPos, GetWindowLongPtrW, GetWindowRect, IsIconic, IsWindow,
+        IsWindowVisible, PeekMessageW, PostMessageW, SetLayeredWindowAttributes,
+        SetWindowLongPtrW, SetWindowPos, SetWindowsHookExW, ShowWindow, UnhookWindowsHookEx,
+        GWL_EXSTYLE, HWND_TOPMOST, LWA_ALPHA, MSG, MSLLHOOKSTRUCT, PM_REMOVE, SWP_FRAMECHANGED,
+        SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SW_SHOWNOACTIVATE, WH_MOUSE_LL, WM_CLOSE,
+        WM_HOTKEY, WM_MOUSEWHEEL, WS_EX_APPWINDOW, WS_EX_LAYERED, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
+        WS_EX_TRANSPARENT,
     };
+
+    static HOLD_ACTIVE: AtomicBool = AtomicBool::new(false);
+    static PENDING_WHEEL_DIR: AtomicI32 = AtomicI32::new(0);
+
+    unsafe extern "system" fn low_level_mouse_proc(
+        code: i32,
+        wparam: WPARAM,
+        lparam: LPARAM,
+    ) -> LRESULT {
+        if code >= 0 && wparam as u32 == WM_MOUSEWHEEL && HOLD_ACTIVE.load(Ordering::Relaxed) {
+            let info = &*(lparam as *const MSLLHOOKSTRUCT);
+            let delta = ((info.mouseData >> 16) & 0xFFFF) as u16 as i16;
+            if delta < 0 {
+                PENDING_WHEEL_DIR.store(1, Ordering::Relaxed);
+                return 1; // swallow wheel so background app/game doesn't scroll/zoom
+            } else if delta > 0 {
+                PENDING_WHEEL_DIR.store(-1, Ordering::Relaxed);
+                return 1;
+            }
+        }
+        CallNextHookEx(std::ptr::null_mut(), code, wparam, lparam)
+    }
 
     fn key_name_to_vk(k: &str) -> u32 {
         match k.trim().to_ascii_lowercase().as_str() {
@@ -226,29 +251,43 @@ mod win {
         let mut start_rect = RECT { left: 0, top: 0, right: 0, bottom: 0 };
         let mut tick: u64 = 0;
 
+        let mouse_hook = unsafe {
+            SetWindowsHookExW(WH_MOUSE_LL, Some(low_level_mouse_proc), std::ptr::null_mut(), 0)
+        };
+        let mut last_wheel_tick: u64 = 0;
+
         loop {
             unsafe {
                 if IsWindow(hwnd) == 0 {
                     break;
                 }
-                // 1. Poll global hotkeys
+                // 1. Poll global hotkeys & pump messages for WH_MOUSE_LL hook
                 let mut msg = std::mem::zeroed::<MSG>();
-                while PeekMessageW(&mut msg, std::ptr::null_mut(), WM_HOTKEY, WM_HOTKEY, PM_REMOVE) != 0 {
-                    let id = msg.wParam as i32;
-                    if let Some(&action) = action_map.get(&id) {
-                        if action == "toggleLock" {
-                            last_locked = !last_locked;
-                            let a = if last_alpha >= 0 { last_alpha as u8 } else { 230 };
-                            apply_overlay(hwnd, a, last_locked && !temp_unlocked);
-                            send_command(&base_url, "toggleLock");
-                        } else {
-                            send_command(&base_url, action);
+                while PeekMessageW(&mut msg, std::ptr::null_mut(), 0, 0, PM_REMOVE) != 0 {
+                    if msg.message == WM_HOTKEY {
+                        let id = msg.wParam as i32;
+                        if let Some(&action) = action_map.get(&id) {
+                            if action == "toggleLock" {
+                                last_locked = !last_locked;
+                                let a = if last_alpha >= 0 { last_alpha as u8 } else { 230 };
+                                apply_overlay(hwnd, a, last_locked && !temp_unlocked);
+                                send_command(&base_url, "toggleLock");
+                            } else {
+                                send_command(&base_url, action);
+                            }
                         }
                     }
                 }
 
-                // 2. Hold-to-Move (LMB) / Resize (RMB) + Free LMB drag when unlocked
+                // 2. Hold-to-Move (LMB) / Resize (RMB) / Global Wheel Scroll + Free LMB drag when unlocked
                 let hold_active = test_hold(&hold_vks);
+                HOLD_ACTIVE.store(hold_active, Ordering::Relaxed);
+
+                let wheel_dir = PENDING_WHEEL_DIR.swap(0, Ordering::Relaxed);
+                if wheel_dir != 0 && tick.saturating_sub(last_wheel_tick) >= 14 {
+                    last_wheel_tick = tick;
+                    send_command(&base_url, if wheel_dir > 0 { "next" } else { "prev" });
+                }
                 let lmb = is_key_down(VK_LBUTTON as i32);
                 let rmb = is_key_down(VK_RBUTTON as i32);
                 let mut cur = POINT { x: 0, y: 0 };
@@ -401,6 +440,10 @@ mod win {
         }
 
         unsafe {
+            if !mouse_hook.is_null() {
+                UnhookWindowsHookEx(mouse_hook);
+            }
+            HOLD_ACTIVE.store(false, Ordering::Relaxed);
             for id in 1..=5 {
                 UnregisterHotKey(std::ptr::null_mut(), id);
             }

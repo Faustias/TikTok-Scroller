@@ -469,7 +469,9 @@
   });
 
   el.shell.addEventListener('wheel', (e) => {
-    if (state.locked || Math.abs(e.deltaY) < 12) return;
+    // Allow wheel scrolling when unlocked OR while holding modifier bind (e.g. Ctrl+Alt even in Lock mode)
+    const holdingMod = e.ctrlKey || e.altKey || e.shiftKey;
+    if ((state.locked && !holdingMod) || Math.abs(e.deltaY) < 12) return;
     e.preventDefault();
     const now = Date.now();
     if (now < state.wheelLockedUntil) return;
