@@ -866,6 +866,8 @@ async function getToolsStatus() {
 
 async function installOrUpdateTauriPip() {
   const destExe = path.join(ROOT_DIR, 'pip-tauri', 'tt-doomscroll-pip.exe');
+  const tmpExe = destExe + '.new';
+  const oldExe = destExe + '.old';
   fs.mkdirSync(path.dirname(destExe), { recursive: true });
 
   // 1. Try downloading pre-built tt-doomscroll-pip.exe from latest GitHub Release
@@ -874,14 +876,26 @@ async function installOrUpdateTauriPip() {
     const assets = Array.isArray(rel?.assets) ? rel.assets : [];
     const exeAsset = assets.find((a) => /tt-doomscroll-pip.*\.exe$/i.test(String(a.name || '')));
     if (exeAsset && exeAsset.browser_download_url) {
-      const psDl = `Invoke-WebRequest -UseBasicParsing -Uri '${String(exeAsset.browser_download_url).replace(/'/g, "''")}' -OutFile '${destExe.replace(/'/g, "''")}'`;
+      // Download to .new first, then swap via rename (Windows allows renaming a running .exe!)
+      const psDl = `Invoke-WebRequest -UseBasicParsing -Uri '${String(exeAsset.browser_download_url).replace(/'/g, "''")}' -OutFile '${tmpExe.replace(/'/g, "''")}'`;
       const dlRes = await runCmd('powershell', ['-NoProfile', '-Command', psDl]);
-      if (dlRes.code === 0 && fs.existsSync(destExe)) {
+      if (dlRes.code === 0 && fs.existsSync(tmpExe)) {
+        try { if (fs.existsSync(oldExe)) fs.unlinkSync(oldExe); } catch {}
+        if (fs.existsSync(destExe)) {
+          try {
+            fs.renameSync(destExe, oldExe);
+          } catch {
+            // If .old is also locked by an older process, use a unique backup name
+            fs.renameSync(destExe, `${destExe}.old.${Date.now()}`);
+          }
+        }
+        fs.renameSync(tmpExe, destExe);
         broadcastDoom('state', getDoomPublicState());
         return { ok: true, method: 'release', path: destExe };
       }
     }
   } catch {
+    try { if (fs.existsSync(tmpExe)) fs.unlinkSync(tmpExe); } catch {}
     // No release asset yet, try local cargo build
   }
 
