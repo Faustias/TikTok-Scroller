@@ -52,6 +52,8 @@
       doomRegionLabel: 'Feed region',
       doomOpacityLabel: 'PiP Opacity',
       doomAutoScrollLabel: 'Auto-scroll (advance when video ends)',
+      doomAutoScrollPicturesLabel: 'Auto scroll pictures (auto-flip photo carousels)',
+      doomCollectionLabel: 'Collection to play',
       doomLockLabel: 'Lock (Click-through: ignores all clicks & dragging)',
       doomHotkeysTitle: 'Global Hotkeys (work in games & while Locked)',
       hkNext: 'Next video',
@@ -254,6 +256,8 @@
       doomRegionLabel: 'Регион ленты',
       doomOpacityLabel: 'Прозрачность PiP',
       doomAutoScrollLabel: 'Автоскролл (следующее видео по окончании)',
+      doomAutoScrollPicturesLabel: 'Auto scroll pictures (автопролистывание картинок)',
+      doomCollectionLabel: 'Коллекция для просмотра',
       doomLockLabel: 'Lock (сквозь клики: не выделяется и не перетаскивается)',
       doomHotkeysTitle: 'Глобальные бинды (работают в играх и в режиме Lock)',
       hkNext: 'Следующее видео',
@@ -596,9 +600,12 @@
     doomSourceSelect: document.getElementById('doomSourceSelect'),
     doomRegionField: document.getElementById('doomRegionField'),
     doomRegionSelect: document.getElementById('doomRegionSelect'),
+    doomCollectionField: document.getElementById('doomCollectionField'),
+    doomCollectionSelect: document.getElementById('doomCollectionSelect'),
     doomOpacitySlider: document.getElementById('doomOpacitySlider'),
     doomOpacityValue: document.getElementById('doomOpacityValue'),
     doomAutoScrollToggle: document.getElementById('doomAutoScrollToggle'),
+    doomAutoScrollPicturesToggle: document.getElementById('doomAutoScrollPicturesToggle'),
     doomLockToggle: document.getElementById('doomLockToggle'),
     tiktokAccountStatus: document.getElementById('tiktokAccountStatus'),
     tiktokLoginBtn: document.getElementById('tiktokLoginBtn'),
@@ -2520,6 +2527,21 @@
   let doomLatestState = null;
   let recordingHotkeyKey = null;
 
+  function populateDoomCollectionsDropdown(selectedId) {
+    if (!el.doomCollectionSelect) return;
+    el.doomCollectionSelect.innerHTML = '';
+    for (const c of state.collections) {
+      const opt = document.createElement('option');
+      opt.value = c.id;
+      opt.textContent = `${c.title || t('defaultCollectionName')} (${c.videoCount || 0})`;
+      el.doomCollectionSelect.appendChild(opt);
+    }
+    const targetId = selectedId || state.activeCollection?.id || state.collections[0]?.id || '';
+    if (targetId && Array.from(el.doomCollectionSelect.options).some((o) => o.value === targetId)) {
+      el.doomCollectionSelect.value = targetId;
+    }
+  }
+
   function renderDoomState(st) {
     if (!st) return;
     doomLatestState = st;
@@ -2546,15 +2568,19 @@
       }
     }
 
-    if (el.doomSourceSelect) el.doomSourceSelect.value = cfg.source || 'feed';
+    const src = cfg.source || 'feed';
+    if (el.doomSourceSelect) el.doomSourceSelect.value = src;
     if (el.doomRegionSelect) el.doomRegionSelect.value = cfg.region || 'US';
-    if (el.doomRegionField) el.doomRegionField.hidden = (cfg.source || 'feed') !== 'feed';
+    if (el.doomRegionField) el.doomRegionField.hidden = src !== 'feed';
+    if (el.doomCollectionField) el.doomCollectionField.hidden = src !== 'collection';
+    populateDoomCollectionsDropdown(cfg.collectionId);
 
     const pct = Math.round((cfg.opacity ?? 0.9) * 100);
     if (el.doomOpacitySlider) el.doomOpacitySlider.value = String(pct);
     if (el.doomOpacityValue) el.doomOpacityValue.textContent = `${pct}%`;
 
     if (el.doomAutoScrollToggle) el.doomAutoScrollToggle.checked = Boolean(cfg.autoScroll);
+    if (el.doomAutoScrollPicturesToggle) el.doomAutoScrollPicturesToggle.checked = Boolean(cfg.autoScrollPictures);
     if (el.doomLockToggle) el.doomLockToggle.checked = Boolean(st.locked);
 
     const hks = cfg.hotkeys || {};
@@ -2671,12 +2697,13 @@
     }
 
     let streamUrl = item.streamUrl || '';
-    if (!streamUrl && state.activeCollection && idx === state.currentIndex && el.videoPlayer.getAttribute('src')) {
+    const doomColId = doomPlayer.collectionId || state.activeCollection?.id;
+    if (!streamUrl && doomColId && doomColId === state.activeCollection?.id && idx === state.currentIndex && el.videoPlayer.getAttribute('src')) {
       streamUrl = el.videoPlayer.getAttribute('src');
     }
-    if (!streamUrl && state.activeCollection) {
+    if (!streamUrl && doomColId) {
       try {
-        const res = await apiFetch(`/api/collections/${encodeURIComponent(state.activeCollection.id)}/video/${idx}`);
+        const res = await apiFetch(`/api/collections/${encodeURIComponent(doomColId)}/video/${idx}`);
         if (reqId !== doomPlayer.reqId) return false;
         if (res.type === 'photo') {
           return doomStep(1);
@@ -2793,11 +2820,12 @@
       try {
         const engine = el.doomEngineSelect?.value || 'native-pip';
         const source = el.doomSourceSelect.value;
+        const selectedColId = el.doomCollectionSelect?.value || state.activeCollection?.id || null;
         const patch = {
           engine,
           source,
           region: el.doomRegionSelect.value,
-          collectionId: state.activeCollection?.id || null,
+          collectionId: selectedColId,
         };
         await patchDoomConfig(patch);
 
@@ -2828,10 +2856,19 @@
         doomPlayer.active = true;
 
         let startIdx = 0;
-        if (source === 'collection' && state.activeCollection?.videos?.length) {
-          doomPlayer.items = state.activeCollection.videos;
-          startIdx = Math.max(0, state.currentIndex >= 0 ? state.currentIndex : (state.activeCollection.lastIndex || 0));
+        if (source === 'collection' && selectedColId) {
+          let targetCol = state.activeCollection?.id === selectedColId ? state.activeCollection : null;
+          if (!targetCol) {
+            const colData = await apiFetch(`/api/collections/${encodeURIComponent(selectedColId)}`);
+            targetCol = colData.collection;
+          }
+          if (targetCol?.videos?.length) {
+            doomPlayer.items = targetCol.videos;
+            doomPlayer.collectionId = targetCol.id;
+            startIdx = Math.max(0, (state.activeCollection?.id === targetCol.id && state.currentIndex >= 0) ? state.currentIndex : (targetCol.lastIndex || 0));
+          }
         } else {
+          doomPlayer.collectionId = null;
           await doomLoadMoreFeed();
         }
 
@@ -2878,7 +2915,15 @@
     el.doomSourceSelect.addEventListener('change', () => {
       const source = el.doomSourceSelect.value;
       if (el.doomRegionField) el.doomRegionField.hidden = source !== 'feed';
-      patchDoomConfig({ source, collectionId: state.activeCollection?.id || null });
+      if (el.doomCollectionField) el.doomCollectionField.hidden = source !== 'collection';
+      populateDoomCollectionsDropdown(el.doomCollectionSelect?.value || state.activeCollection?.id);
+      patchDoomConfig({ source, collectionId: el.doomCollectionSelect?.value || state.activeCollection?.id || null });
+    });
+  }
+
+  if (el.doomCollectionSelect) {
+    el.doomCollectionSelect.addEventListener('change', () => {
+      patchDoomConfig({ collectionId: el.doomCollectionSelect.value });
     });
   }
 
@@ -2899,6 +2944,12 @@
   if (el.doomAutoScrollToggle) {
     el.doomAutoScrollToggle.addEventListener('change', () => {
       patchDoomConfig({ autoScroll: el.doomAutoScrollToggle.checked });
+    });
+  }
+
+  if (el.doomAutoScrollPicturesToggle) {
+    el.doomAutoScrollPicturesToggle.addEventListener('change', () => {
+      patchDoomConfig({ autoScrollPictures: el.doomAutoScrollPicturesToggle.checked });
     });
   }
 

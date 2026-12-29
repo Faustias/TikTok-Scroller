@@ -548,6 +548,11 @@
             <option value="BR">Brazil (BR)</option>
           </select>
         </label>
+
+        <label class="field" id="doomCollectionField" hidden>
+          <span data-i18n="doomCollectionLabel">Collection</span>
+          <select id="doomCollectionSelect" class="input input-sm"></select>
+        </label>
       </div>
 
       <label class="field">
@@ -562,6 +567,10 @@
         <label class="doom-toggle-row">
           <input type="checkbox" id="doomAutoScrollToggle" checked>
           <span data-i18n="doomAutoScrollLabel">Auto-scroll (advance when video ends)</span>
+        </label>
+        <label class="doom-toggle-row">
+          <input type="checkbox" id="doomAutoScrollPicturesToggle">
+          <span data-i18n="doomAutoScrollPicturesLabel">Auto scroll pictures (auto-flip photo carousels)</span>
         </label>
         <label class="doom-toggle-row">
           <input type="checkbox" id="doomLockToggle">

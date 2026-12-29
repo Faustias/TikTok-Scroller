@@ -32,6 +32,7 @@
     config: {
       opacity: 0.9,
       autoScroll: true,
+      autoScrollPictures: false,
       source: 'feed',
       collectionId: null,
       region: 'US',
@@ -47,6 +48,7 @@
     mediaMode: 'video', // 'video' | 'photo'
     photoImages: [],
     photoIndex: 0,
+    photoAutoTimer: null,
   };
 
   // Report exact Chromium app-mode titlebar + side/bottom border insets (physical px) so Win32 clips ALL borders off cleanly
@@ -91,7 +93,36 @@
     el.playBtn.textContent = (!activeMedia || activeMedia.paused) ? '▶' : '❚❚';
   }
 
+  function stopPhotoAutoTimer() {
+    if (state.photoAutoTimer) {
+      clearInterval(state.photoAutoTimer);
+      state.photoAutoTimer = null;
+    }
+  }
+
+  function syncPhotoAutoTimer() {
+    stopPhotoAutoTimer();
+    if (state.mediaMode !== 'photo' || !state.config.autoScrollPictures || state.photoImages.length === 0) {
+      return;
+    }
+    state.photoAutoTimer = setInterval(() => {
+      if (state.mediaMode !== 'photo' || !state.config.autoScrollPictures) {
+        stopPhotoAutoTimer();
+        return;
+      }
+      if (state.photoIndex + 1 < state.photoImages.length) {
+        showPipPhotoSlide(state.photoIndex + 1);
+      } else if (state.config.autoScroll) {
+        stopPhotoAutoTimer();
+        step(1);
+      } else if (state.photoImages.length > 1) {
+        showPipPhotoSlide(0);
+      }
+    }, 3500);
+  }
+
   function releasePipMedia() {
+    stopPhotoAutoTimer();
     el.video.pause();
     el.video.removeAttribute('src');
     el.video.load();
@@ -141,6 +172,7 @@
   function stepPipPhoto(delta) {
     if (state.mediaMode !== 'photo' || state.photoImages.length < 2) return;
     showPipPhotoSlide(state.photoIndex + delta);
+    syncPhotoAutoTimer();
   }
 
   function updateLikeBtn(liked) {
@@ -255,6 +287,7 @@
           el.photoWrap.hidden = false;
           el.loading.hidden = true;
           showPipPhotoSlide(0);
+          syncPhotoAutoTimer();
           if (res.audioUrl && el.photoAudio) {
             el.photoAudio.volume = el.video.volume;
             el.photoAudio.muted = el.video.muted;
@@ -496,6 +529,7 @@
     el.autoBtn.setAttribute('aria-pressed', state.config.autoScroll ? 'true' : 'false');
     el.video.loop = !state.config.autoScroll;
     if (el.photoAudio) el.photoAudio.loop = !state.config.autoScroll;
+    syncPhotoAutoTimer();
     applyLockUI(data.locked);
 
     if (!initialized || prevSource !== state.config.source || prevCol !== state.config.collectionId || prevRegion !== state.config.region) {

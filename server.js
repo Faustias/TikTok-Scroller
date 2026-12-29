@@ -34,6 +34,7 @@ const DEFAULT_DOOMSCROLL_CONFIG = {
   engine: 'native-pip', // 'native-pip' | 'tauri-rust'
   opacity: 0.9,
   autoScroll: true,
+  autoScrollPictures: false,
   source: 'feed',
   collectionId: null,
   region: 'US',
@@ -1612,6 +1613,9 @@ const server = http.createServer(async (req, res) => {
       }
       if (typeof body.autoScroll === 'boolean') {
         cfg.autoScroll = body.autoScroll;
+      }
+      if (typeof body.autoScrollPictures === 'boolean') {
+        cfg.autoScrollPictures = body.autoScrollPictures;
       }
       if (body.source === 'feed' || body.source === 'collection' || body.source === 'tiktok-live') {
         cfg.source = body.source;
