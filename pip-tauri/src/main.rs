@@ -1162,12 +1162,6 @@ fn main() {
                 .parse()
                 .unwrap_or_else(|_| format!("{}/pip.html", base_url).parse().unwrap());
 
-            let mut builder = WebviewWindowBuilder::new(app, "main", WebviewUrl::External(parsed_url));
-
-            if let Some(dir) = webview_data_dir {
-                builder = builder.data_directory(PathBuf::from(dir));
-            }
-
             if app_mode {
                 let listener = std::net::TcpListener::bind("127.0.0.1:0").ok();
                 let ctrl_port = listener
@@ -1184,7 +1178,6 @@ fn main() {
                     .inner_size(1280.0, 820.0)
                     .min_inner_size(760.0, 540.0)
                     .decorations(false)
-                    .transparent(false)
                     .always_on_top(false)
                     .skip_taskbar(false)
                     .resizable(true)
@@ -1334,6 +1327,11 @@ fn main() {
                     });
                 }
                 return Ok(());
+            }
+
+            let mut builder = WebviewWindowBuilder::new(app, "main", WebviewUrl::External(parsed_url));
+            if let Some(dir) = webview_data_dir {
+                builder = builder.data_directory(PathBuf::from(dir));
             }
 
             if login_mode {
