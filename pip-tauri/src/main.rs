@@ -1176,8 +1176,75 @@ fn main() {
                     .map(|a| a.port())
                     .unwrap_or(0);
                 let init_js = format!(
-                    "window.__ttDesktop=true;window.__ttWinCtrl=function(a){{fetch('http://127.0.0.1:{}/'+a,{{mode:'no-cors'}}).catch(function(){{}});}};",
-                    ctrl_port
+                    r#"
+window.__ttDesktop=true;
+window.__ttWinCtrl=function(a){{fetch('http://127.0.0.1:{0}/'+a,{{mode:'no-cors'}}).catch(function(){{}});}};
+(function(){{
+  if (!/tiktok\.com$/i.test(location.hostname)) return;
+  if (window.__ttAppTikTokBar) return;
+  window.__ttAppTikTokBar = true;
+  const BASE = '{1}';
+  const mount = () => {{
+    if (!document.body || document.getElementById('__tt-app-bar')) return;
+    const style = document.createElement('style');
+    style.textContent = `
+      html, body {{ padding-top: 36px !important; box-sizing: border-box !important; }}
+      #__tt-app-bar {{
+        position: fixed; top: 0; left: 0; right: 0; height: 36px; z-index: 2147483647;
+        background: #0f1014; border-bottom: 1px solid rgba(255,255,255,0.1);
+        display: flex; align-items: center; justify-content: space-between;
+        font: 600 12.5px 'Segoe UI', system-ui, sans-serif; color: #f4f6fb; user-select: none;
+      }}
+      #__tt-app-bar .tb-l {{ display: flex; align-items: center; gap: 8px; padding-left: 10px; }}
+      #__tt-app-bar .tb-btn {{
+        height: 26px; padding: 0 10px; border-radius: 7px; border: 1px solid rgba(255,255,255,0.14);
+        background: rgba(255,255,255,0.06); color: #f4f6fb; font: inherit; font-size: 12px; cursor: pointer;
+        display: inline-flex; align-items: center; gap: 6px;
+      }}
+      #__tt-app-bar .tb-btn:hover {{ background: rgba(255,255,255,0.14); }}
+      #__tt-app-bar .tb-btn.primary {{ background: rgba(254,44,85,0.22); border-color: rgba(254,44,85,0.55); color: #ff7b95; }}
+      #__tt-app-bar .tb-btn.primary:hover {{ background: rgba(254,44,85,0.38); color: #fff; }}
+      #__tt-app-bar .tb-drag {{ flex: 1; height: 100%; }}
+      #__tt-app-bar .tb-win {{ display: flex; height: 100%; }}
+      #__tt-app-bar .tb-wbtn {{
+        width: 44px; height: 100%; border: none; background: transparent; color: #a0a8bd;
+        font-size: 13px; cursor: pointer; display: grid; place-items: center;
+      }}
+      #__tt-app-bar .tb-wbtn:hover {{ background: rgba(255,255,255,0.09); color: #fff; }}
+      #__tt-app-bar .tb-wbtn.close:hover {{ background: #e81123; color: #fff; }}
+    `;
+    (document.head || document.documentElement).appendChild(style);
+    const bar = document.createElement('div');
+    bar.id = '__tt-app-bar';
+    bar.innerHTML = '<div class="tb-l"><button type="button" class="tb-btn" id="__tt-back">← TT Scroller</button><span style="opacity:.7">TikTok.com For You</span><button type="button" class="tb-btn primary" id="__tt-open-pip">Open in DoomScroll PiP</button></div><div class="tb-drag" id="__tt-drag"></div><div class="tb-win"><button type="button" class="tb-wbtn" id="__tt-min">─</button><button type="button" class="tb-wbtn" id="__tt-max">□</button><button type="button" class="tb-wbtn close" id="__tt-cls">✕</button></div>';
+    document.body.appendChild(bar);
+    bar.querySelector('#__tt-back').onclick = () => {{ location.href = BASE + '/?desktop=1'; }};
+    bar.querySelector('#__tt-open-pip').onclick = async () => {{
+      const curUrl = /\/video\/\d+/i.test(location.href) ? location.href : 'https://www.tiktok.com/foryou';
+      document.querySelectorAll('video').forEach((v) => {{ try {{ v.pause(); }} catch {{}} }});
+      await fetch(BASE + '/api/doomscroll/config', {{
+        method: 'PATCH', headers: {{ 'Content-Type': 'application/json' }},
+        body: JSON.stringify({{ source: 'tiktok-live' }})
+      }}).catch(() => {{}});
+      await fetch(BASE + '/api/doomscroll/launch-tauri', {{
+        method: 'POST', headers: {{ 'Content-Type': 'application/json' }},
+        body: JSON.stringify({{ targetUrl: curUrl }})
+      }}).catch(() => {{}});
+    }};
+    const drag = bar.querySelector('#__tt-drag');
+    drag.onmousedown = (e) => {{ if (e.button === 0) window.__ttWinCtrl('drag'); }};
+    drag.ondblclick = () => window.__ttWinCtrl('max');
+    bar.querySelector('#__tt-min').onclick = () => window.__ttWinCtrl('min');
+    bar.querySelector('#__tt-max').onclick = () => window.__ttWinCtrl('max');
+    bar.querySelector('#__tt-cls').onclick = () => window.__ttWinCtrl('close');
+  }};
+  setInterval(mount, 400);
+}})();
+{2}
+"#,
+                    ctrl_port,
+                    base_url,
+                    build_tiktok_account_sync_script(&base_url)
                 );
                 let window = builder
                     .title("TikTok Collection Scroller")

@@ -51,6 +51,14 @@
         </div>
       </div>
 
+      <!-- TikTok.com Account Feed Mode Switcher -->
+      <div class="sidebar-feed-nav">
+        <button type="button" class="tiktok-feed-nav-btn" id="tiktokLiveModeBtn" data-i18n-title="tiktokFeedNavTitle" title="Open TikTok.com For You feed with your account">
+          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="5 3 19 12 5 21 5 3"/></svg>
+          <span data-i18n="tiktokFeedNavBtn">TikTok.com For You (Account)</span>
+        </button>
+      </div>
+
       <!-- Saved Collections List -->
       <section class="collections-section" data-i18n-aria="myCollections" aria-label="My collections">
         <div class="section-label">
@@ -321,11 +329,6 @@
             <svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="3" width="20" height="14" rx="2"/><rect x="12" y="9" width="8" height="6" rx="1" fill="currentColor" stroke="none"/></svg>
             <span class="rail-label" data-i18n="railPip">PiP</span>
           </button>
-
-          <a class="rail-btn" id="openTikTokBtn" href="#" target="_blank" rel="noopener noreferrer" data-i18n-title="openOriginalTitle" title="Open original on TikTok (O)">
-            <svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/><polyline points="15 3 21 3 21 9"/><line x1="10" y1="14" x2="21" y2="3"/></svg>
-            <span class="rail-label">TikTok</span>
-          </a>
         </div>
       </div>
 
@@ -670,6 +673,10 @@
         <label class="doom-toggle-row">
           <input type="checkbox" id="doomLockToggle">
           <span data-i18n="doomLockLabel">Lock (Click-through: ignores all clicks &amp; dragging)</span>
+        </label>
+        <label class="doom-toggle-row" id="doomAlwaysAccountRow">
+          <input type="checkbox" id="doomAlwaysTikTokAccountToggle">
+          <span data-i18n="doomAlwaysAccountLabel">Always open TT Scroller videos in TikTok.com Account mode</span>
         </label>
       </div>
 

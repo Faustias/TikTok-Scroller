@@ -134,6 +134,9 @@
       railPip: 'PiP',
       openInDoomTitle: 'Open current video in DoomScroll PiP',
       openedInDoomToast: 'Opened in DoomScroll PiP',
+      tiktokFeedNavBtn: 'TikTok.com For You (Account)',
+      tiktokFeedNavTitle: 'Open TikTok.com For You feed with your account',
+      doomAlwaysAccountLabel: 'Always open TT Scroller videos in TikTok.com Account mode (requires sign-in)',
       commentsTitle: 'Comments',
       loadMoreComments: 'Load more',
       loadingComments: 'Loading comments…',
@@ -354,6 +357,9 @@
       railPip: 'PiP',
       openInDoomTitle: 'Открыть текущее видео в DoomScroll PiP',
       openedInDoomToast: 'Открыто в DoomScroll PiP',
+      tiktokFeedNavBtn: 'Лента TikTok.com (Аккаунт)',
+      tiktokFeedNavTitle: 'Открыть ленту TikTok.com с вашим аккаунтом',
+      doomAlwaysAccountLabel: 'Всегда открывать видео из TT Scroller в режиме аккаунта TikTok.com (нужен вход)',
       commentsTitle: 'Комментарии',
       loadMoreComments: 'Загрузить ещё',
       loadingComments: 'Загрузка комментариев…',
@@ -527,6 +533,9 @@
     gridSpacer: document.getElementById('gridSpacer'),
     gridViewport: document.getElementById('gridViewport'),
     sidebar: document.getElementById('sidebar'),
+    tiktokLiveModeBtn: document.getElementById('tiktokLiveModeBtn'),
+    doomAlwaysTikTokAccountToggle: document.getElementById('doomAlwaysTikTokAccountToggle'),
+    doomAlwaysAccountRow: document.getElementById('doomAlwaysAccountRow'),
     toggleSidebarBtn: document.getElementById('toggleSidebarBtn'),
     expandSidebarBtn: document.getElementById('expandSidebarBtn'),
     openAddModalBtn: document.getElementById('openAddModalBtn'),
@@ -1578,7 +1587,7 @@
     const handle = video.author ? `@${video.author}` : (video.authorName || 'TikTok');
     el.videoAuthor.textContent = handle;
     el.videoAuthor.href = video.url || '#';
-    el.openTikTokBtn.href = video.url || '#';
+    if (el.openTikTokBtn) el.openTikTokBtn.href = video.url || '#';
     el.errorOpenOriginal.href = video.url || '#';
 
     const stats = [];
@@ -3020,6 +3029,12 @@
     if (el.doomAutoScrollPicturesToggle) el.doomAutoScrollPicturesToggle.checked = Boolean(cfg.autoScrollPictures);
     if (el.doomAutoSkipLivesToggle) el.doomAutoSkipLivesToggle.checked = cfg.autoSkipEndedLives !== false;
     if (el.doomLockToggle) el.doomLockToggle.checked = Boolean(st.locked);
+    if (el.doomAlwaysTikTokAccountToggle) {
+      const signedIn = Boolean(lastTikTokAccount?.hasSession);
+      el.doomAlwaysTikTokAccountToggle.disabled = !signedIn;
+      el.doomAlwaysTikTokAccountToggle.checked = signedIn && Boolean(cfg.alwaysOpenInTikTokAccount);
+      if (el.doomAlwaysAccountRow) el.doomAlwaysAccountRow.classList.toggle('is-disabled', !signedIn);
+    }
 
     const hks = cfg.hotkeys || {};
     for (const btn of document.querySelectorAll('#doomScrollDialog .hotkey-btn')) {
@@ -3080,6 +3095,11 @@
     }
     if (el.tiktokLogoutBtn) {
       el.tiktokLogoutBtn.hidden = !hasSession;
+    }
+    if (el.doomAlwaysTikTokAccountToggle) {
+      el.doomAlwaysTikTokAccountToggle.disabled = !hasSession;
+      if (!hasSession) el.doomAlwaysTikTokAccountToggle.checked = false;
+      if (el.doomAlwaysAccountRow) el.doomAlwaysAccountRow.classList.toggle('is-disabled', !hasSession);
     }
 
     if (el.topbarAccountPill) {
@@ -3319,6 +3339,24 @@
     });
   }
 
+  if (el.tiktokLiveModeBtn) {
+    el.tiktokLiveModeBtn.addEventListener('click', () => {
+      if (!el.videoPlayer.paused) el.videoPlayer.pause();
+      if (el.photoAudio && !el.photoAudio.paused) el.photoAudio.pause();
+      if (window.__ttDesktop) {
+        window.location.href = 'https://www.tiktok.com/foryou';
+      } else {
+        window.open('https://www.tiktok.com/foryou', '_blank', 'noopener');
+      }
+    });
+  }
+
+  if (el.doomAlwaysTikTokAccountToggle) {
+    el.doomAlwaysTikTokAccountToggle.addEventListener('change', () => {
+      patchDoomConfig({ alwaysOpenInTikTokAccount: el.doomAlwaysTikTokAccountToggle.checked });
+    });
+  }
+
   if (el.openInDoomBtn) {
     el.openInDoomBtn.addEventListener('click', async () => {
       if (!state.activeCollection || state.currentIndex < 0) return;
@@ -3326,6 +3364,7 @@
       try {
         const colId = state.activeCollection.id;
         const idx = state.currentIndex;
+        const currentVideo = state.activeCollection.videos?.[idx] || null;
         // Pause main player so audio doesn't overlap
         if (!el.videoPlayer.paused) el.videoPlayer.pause();
         if (el.photoAudio && !el.photoAudio.paused) el.photoAudio.pause();
@@ -3336,10 +3375,27 @@
           body: JSON.stringify({ lastIndex: idx }),
         });
 
+        const alwaysAccount = Boolean(
+          lastTikTokAccount?.hasSession &&
+          (doomLatestState?.config?.alwaysOpenInTikTokAccount || el.doomAlwaysTikTokAccountToggle?.checked)
+        );
+
+        // If "Always open in TikTok.com Account mode" is enabled & user is signed in -> open video URL in tiktok-live PiP!
+        if (alwaysAccount && currentVideo?.url) {
+          await patchDoomConfig({ source: 'tiktok-live' });
+          const st = await apiFetch('/api/doomscroll/launch-tauri', {
+            method: 'POST',
+            body: JSON.stringify({ targetUrl: currentVideo.url }),
+          });
+          renderDoomState(st);
+          showToast(t('openedInDoomToast'), 2200);
+          return;
+        }
+
         const engine = doomLatestState?.config?.engine || el.doomEngineSelect?.value || 'tauri-rust';
         await patchDoomConfig({ source: 'collection', collectionId: colId });
 
-        if (doomLatestState?.running) {
+        if (doomLatestState?.running && doomLatestState?.config?.source === 'collection') {
           if (doomPlayer.active) {
             doomPlayer.items = state.activeCollection.videos || [];
             doomPlayer.collectionId = colId;

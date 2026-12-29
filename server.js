@@ -43,6 +43,7 @@ const DEFAULT_DOOMSCROLL_CONFIG = {
   autoScroll: true,
   autoScrollPictures: false,
   autoSkipEndedLives: true,
+  alwaysOpenInTikTokAccount: false,
   source: 'feed',
   collectionId: null,
   region: 'US',
@@ -1324,7 +1325,7 @@ function killAllPipProcessesSync() {
   } catch {}
 }
 
-function launchTauriPip() {
+function launchTauriPip(overrideUrl = '') {
   const exePath = findTauriPipExe();
   if (!exePath) {
     return {
@@ -1332,7 +1333,8 @@ function launchTauriPip() {
       error: 'tt-doomscroll-pip.exe is not built yet. Run pip-tauri/Build-TauriPiP.bat or download it from GitHub Actions.',
     };
   }
-  if (doomState.running && doomState.helperProc && !doomState.helperProc.killed) {
+  const hasOverride = typeof overrideUrl === 'string' && /^https?:\/\/(www\.)?tiktok\.com\//i.test(overrideUrl.trim());
+  if (!hasOverride && doomState.running && doomState.helperProc && !doomState.helperProc.killed) {
     doomState.closeRequested = false;
     broadcastDoom('state', getDoomPublicState());
     return { ok: true, alreadyRunning: true, ...getDoomPublicState() };
@@ -1340,8 +1342,10 @@ function launchTauriPip() {
   // Ensure no leftover duplicate PiP windows exist
   killAllPipProcessesSync();
 
-  const isTikTokLive = store.doomscroll.source === 'tiktok-live';
-  const targetUrl = isTikTokLive ? 'https://www.tiktok.com/foryou' : `http://${HOST}:${PORT}/pip.html`;
+  const isTikTokLive = hasOverride || store.doomscroll.source === 'tiktok-live';
+  const targetUrl = hasOverride
+    ? overrideUrl.trim()
+    : (isTikTokLive ? 'https://www.tiktok.com/foryou' : `http://${HOST}:${PORT}/pip.html`);
   const webviewDataDir = path.join(DATA_DIR, 'tauri-webview-profile');
   fs.mkdirSync(webviewDataDir, { recursive: true });
 
@@ -1525,13 +1529,15 @@ const server = http.createServer(async (req, res) => {
   const pathname = urlObj.pathname;
 
   try {
-    // CORS preflight for TikTok browser capture script & clean TikTok PiP SSE/close/command/account sync
+    // CORS preflight for TikTok browser capture script & clean TikTok PiP SSE/close/command/launch/account sync
     if (
       req.method === 'OPTIONS' &&
       (pathname === '/api/import/videos' ||
         pathname === '/api/doomscroll/events' ||
         pathname === '/api/doomscroll/close' ||
         pathname === '/api/doomscroll/command' ||
+        pathname === '/api/doomscroll/launch-tauri' ||
+        pathname === '/api/doomscroll/config' ||
         pathname === '/api/tiktok/account')
     ) {
       setCorsForImport(req, res);
@@ -1704,6 +1710,7 @@ const server = http.createServer(async (req, res) => {
     }
 
     if (req.method === 'PATCH' && pathname === '/api/doomscroll/config') {
+      setCorsForImport(req, res);
       const body = await readJsonBody(req);
       const cfg = store.doomscroll;
       if (body.engine === 'native-pip' || body.engine === 'tauri-rust') {
@@ -1736,6 +1743,9 @@ const server = http.createServer(async (req, res) => {
       if (typeof body.autoSkipEndedLives === 'boolean') {
         cfg.autoSkipEndedLives = body.autoSkipEndedLives;
       }
+      if (typeof body.alwaysOpenInTikTokAccount === 'boolean') {
+        cfg.alwaysOpenInTikTokAccount = body.alwaysOpenInTikTokAccount;
+      }
       if (body.source === 'feed' || body.source === 'collection' || body.source === 'tiktok-live') {
         cfg.source = body.source;
       }
@@ -1762,7 +1772,13 @@ const server = http.createServer(async (req, res) => {
     }
 
     if (req.method === 'POST' && pathname === '/api/doomscroll/launch-tauri') {
-      const result = launchTauriPip();
+      setCorsForImport(req, res);
+      let overrideUrl = '';
+      try {
+        const body = await readJsonBody(req);
+        if (body && typeof body.targetUrl === 'string') overrideUrl = body.targetUrl.trim();
+      } catch {}
+      const result = launchTauriPip(overrideUrl);
       return sendJson(res, result.ok ? 200 : 400, result);
     }
 

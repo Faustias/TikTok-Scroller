@@ -29,7 +29,7 @@ if exist "%TAURI_APP%" (
         set "TT_APP_MODE=1"
         set "TT_PORT=%PORT%"
         set "TT_PIP_URL=%URL%/?desktop=1"
-        set "TT_WEBVIEW_DATA_DIR=%~dp0data\tauri-app-profile"
+        set "TT_WEBVIEW_DATA_DIR=%~dp0data\tauri-webview-profile"
         start "" "%TAURI_APP%"
         goto :eof
     )
