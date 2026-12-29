@@ -2184,7 +2184,7 @@ const server = http.createServer(async (req, res) => {
       return;
     }
 
-    // Fast batch oEmbed metadata enrichment (real video titles + thumbnails for imported lists & Grid view)
+    // Batch metadata enrichment via TikWM (real titles, covers, authors, views, duration)
     const enrichMatch = pathname.match(/^\/api\/collections\/([^/]+)\/enrich-meta$/);
     if (req.method === 'POST' && enrichMatch) {
       const colId = decodeURIComponent(enrichMatch[1]);
@@ -2196,37 +2196,49 @@ const server = http.createServer(async (req, res) => {
       const indices = rawIndices
         .map((n) => Number(n))
         .filter((n) => Number.isInteger(n) && n >= 0 && n < col.videos.length)
-        .slice(0, 24);
+        .slice(0, 12);
 
       const updated = [];
       let dirty = false;
-      const queue = [...indices];
-      const worker = async () => {
-        while (queue.length > 0) {
-          const idx = queue.shift();
-          const v = col.videos[idx];
-          if (!v || !v.url) continue;
-          const isPlaceholder = !v.title || /^(Video|Видео)\s*#\d+$/i.test(v.title.trim());
-          if (!force && !isPlaceholder && v.thumbnail) continue;
-          if (!force && v._oembedTried && (Date.now() - v._oembedTried) < 10 * 60 * 1000) continue;
-          v._oembedTried = Date.now();
+      const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+      for (let i = 0; i < indices.length; i++) {
+        const idx = indices[i];
+        const v = col.videos[idx];
+        if (!v || !v.url) continue;
+        const isPlaceholder = !v.title || /^(Video|Видео)\s*#\d+$/i.test(v.title.trim());
+        if (!force && !isPlaceholder && v.thumbnail) continue;
+        if (!force && v._oembedTried && (Date.now() - v._oembedTried) < 10 * 60 * 1000) continue;
+        v._oembedTried = Date.now();
+
+        let applied = false;
+        // 1. Primary: TikWM API (works even for imported @user/video/ID links & gives views/duration/cover)
+        for (let attempt = 0; attempt < 2 && !applied; attempt++) {
           try {
-            const oe = await fetchJsonUrl(`https://www.tiktok.com/oembed?url=${encodeURIComponent(v.url)}`);
-            if (oe && (oe.title || oe.thumbnail_url || oe.author_name)) {
-              if (oe.title && (isPlaceholder || force && !v.title)) {
-                v.title = String(oe.title).trim();
+            const tw = await fetchJsonUrl(`https://www.tikwm.com/api/?url=${encodeURIComponent(v.url)}`);
+            if (tw && tw.code === 0 && tw.data) {
+              const d = tw.data;
+              const cover = d.cover || d.origin_cover || d.ai_dynamic_cover || '';
+              if (d.title && (isPlaceholder || (force && !v.title))) {
+                v.title = String(d.title).trim();
                 if (!v.description) v.description = v.title;
               }
-              if (oe.author_unique_id && !v.author) {
-                v.author = String(oe.author_unique_id).replace(/^@/, '').trim();
+              if (d.author?.unique_id && (!v.author || v.author === 'user')) {
+                v.author = String(d.author.unique_id).replace(/^@/, '').trim();
               }
-              if (oe.author_name && !v.authorName) {
-                v.authorName = String(oe.author_name).trim();
+              if (d.author?.nickname && (!v.authorName || v.authorName === 'user')) {
+                v.authorName = String(d.author.nickname).trim();
               }
-              if (oe.thumbnail_url && (force || !v.thumbnail)) {
-                v.thumbnail = String(oe.thumbnail_url).trim();
+              if (cover && (force || !v.thumbnail)) {
+                v.thumbnail = String(cover).trim();
               }
+              if (Number.isFinite(d.duration) && d.duration > 0 && !v.duration) {
+                v.duration = Math.round(d.duration);
+              }
+              if (Number.isFinite(d.play_count)) v.viewCount = d.play_count;
+              if (Number.isFinite(d.digg_count)) v.likeCount = d.digg_count;
               dirty = true;
+              applied = true;
               updated.push({
                 index: idx,
                 title: v.title,
@@ -2234,14 +2246,26 @@ const server = http.createServer(async (req, res) => {
                 author: v.author,
                 authorName: v.authorName,
                 thumbnail: v.thumbnail,
+                duration: v.duration,
+                viewCount: v.viewCount,
+                likeCount: v.likeCount,
               });
+            } else if (tw && tw.code === -1 && /limit/i.test(String(tw.msg || '')) && attempt === 0) {
+              await sleep(1100);
+            } else {
+              break;
             }
           } catch {
-            // Private/deleted video - skip quietly
+            break;
           }
         }
-      };
-      await Promise.all([worker(), worker(), worker(), worker()]);
+
+        // Respect TikWM's ~1 req/sec rate limit between items
+        if (i + 1 < indices.length) {
+          await sleep(1050);
+        }
+      }
+
       if (dirty) scheduleSave();
       return sendJson(res, 200, { ok: true, updated });
     }

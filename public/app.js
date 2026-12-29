@@ -1154,7 +1154,7 @@
     clearTimeout(enrichTimer);
     enrichTimer = setTimeout(async () => {
       if (enrichInFlight || !state.activeCollection || state.activeCollection.id !== colId) return;
-      const batch = needed.slice(0, 12);
+      const batch = needed.slice(0, 4);
       for (const idx of batch) enrichRequested.add(`${colId}:${idx}`);
       enrichInFlight = true;
       try {
@@ -1171,6 +1171,9 @@
             if (u.author) v.author = u.author;
             if (u.authorName) v.authorName = u.authorName;
             if (u.thumbnail) v.thumbnail = u.thumbnail;
+            if (u.duration != null) v.duration = u.duration;
+            if (u.viewCount != null) v.viewCount = u.viewCount;
+            if (u.likeCount != null) v.likeCount = u.likeCount;
           }
           renderVirtualRows();
           if (state.gridMode) renderGridRows();
@@ -1179,7 +1182,7 @@
       finally {
         enrichInFlight = false;
       }
-    }, 280);
+    }, 350);
   }
 
   // -------------------------------------------------------------------------
@@ -1318,41 +1321,48 @@
       if (!state.activeCollection || state.filteredIndices.length === 0) return;
       const colId = state.activeCollection.id;
       el.refreshThumbsBtn.disabled = true;
-      showToast(t('refreshingThumbs'), 2000);
+      showToast(t('refreshingThumbs'), 2500);
 
-      // Collect currently visible items (+ nearby buffer) to refresh fresh covers & titles
       let startPos = 0;
-      let count = 24;
+      const totalCount = 16;
       if (state.gridMode && el.gridView) {
         const { cols, rowStep } = getGridMetrics();
         const startRow = Math.max(0, Math.floor(el.gridView.scrollTop / rowStep));
         startPos = startRow * cols;
-        count = 24;
       } else if (el.virtualList) {
         startPos = Math.max(0, Math.floor(el.virtualList.scrollTop / ROW_HEIGHT));
-        count = 24;
       }
-      const batch = state.filteredIndices.slice(startPos, startPos + count);
+      const allBatch = state.filteredIndices.slice(startPos, startPos + totalCount);
+      let totalLoaded = 0;
       try {
-        const res = await apiFetch(`/api/collections/${encodeURIComponent(colId)}/enrich-meta`, {
-          method: 'POST',
-          body: JSON.stringify({ indices: batch, force: true }),
-        });
-        const list = Array.isArray(res.updated) ? res.updated : [];
-        if (state.activeCollection?.id === colId) {
-          for (const u of list) {
-            const v = state.activeCollection.videos[u.index];
-            if (!v) continue;
-            if (u.title) v.title = u.title;
-            if (u.description) v.description = u.description;
-            if (u.author) v.author = u.author;
-            if (u.authorName) v.authorName = u.authorName;
-            if (u.thumbnail) v.thumbnail = u.thumbnail;
+        // Load in small progressive chunks of 4 so thumbnails & titles appear live on screen
+        for (let offset = 0; offset < allBatch.length; offset += 4) {
+          if (state.activeCollection?.id !== colId) break;
+          const chunk = allBatch.slice(offset, offset + 4);
+          const res = await apiFetch(`/api/collections/${encodeURIComponent(colId)}/enrich-meta`, {
+            method: 'POST',
+            body: JSON.stringify({ indices: chunk, force: true }),
+          });
+          const list = Array.isArray(res.updated) ? res.updated : [];
+          totalLoaded += list.length;
+          if (state.activeCollection?.id === colId && list.length > 0) {
+            for (const u of list) {
+              const v = state.activeCollection.videos[u.index];
+              if (!v) continue;
+              if (u.title) v.title = u.title;
+              if (u.description) v.description = u.description;
+              if (u.author) v.author = u.author;
+              if (u.authorName) v.authorName = u.authorName;
+              if (u.thumbnail) v.thumbnail = u.thumbnail;
+              if (u.duration != null) v.duration = u.duration;
+              if (u.viewCount != null) v.viewCount = u.viewCount;
+              if (u.likeCount != null) v.likeCount = u.likeCount;
+            }
+            renderVirtualRows();
+            if (state.gridMode) renderGridRows();
           }
-          renderVirtualRows();
-          if (state.gridMode) renderGridRows();
         }
-        showToast(t('refreshedThumbs', { n: list.length }), 2600);
+        showToast(t('refreshedThumbs', { n: totalLoaded }), 2800);
       } catch (err) {
         showToast(err.message, 3500);
       } finally {
