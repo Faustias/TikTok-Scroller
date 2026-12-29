@@ -4,6 +4,13 @@
   const el = {
     shell: document.getElementById('pipShell'),
     video: document.getElementById('pipVideo'),
+    photoWrap: document.getElementById('pipPhotoWrap'),
+    photoImg: document.getElementById('pipPhotoImg'),
+    photoAudio: document.getElementById('pipPhotoAudio'),
+    photoCounter: document.getElementById('pipPhotoCounter'),
+    photoPrevBtn: document.getElementById('pipPhotoPrevBtn'),
+    photoNextBtn: document.getElementById('pipPhotoNextBtn'),
+    photoDots: document.getElementById('pipPhotoDots'),
     loading: document.getElementById('pipLoading'),
     flash: document.getElementById('pipFlash'),
     lockPill: document.getElementById('pipLockPill'),
@@ -37,6 +44,9 @@
     activeCollection: null,
     loadReqId: 0,
     wheelLockedUntil: 0,
+    mediaMode: 'video', // 'video' | 'photo'
+    photoImages: [],
+    photoIndex: 0,
   };
 
   // Report exact Chromium app-mode titlebar + side/bottom border insets (physical px) so Win32 clips ALL borders off cleanly
@@ -77,7 +87,60 @@
   }
 
   function updatePlayBtn() {
-    el.playBtn.textContent = el.video.paused ? '▶' : '❚❚';
+    const activeMedia = state.mediaMode === 'photo' ? el.photoAudio : el.video;
+    el.playBtn.textContent = (!activeMedia || activeMedia.paused) ? '▶' : '❚❚';
+  }
+
+  function releasePipMedia() {
+    el.video.pause();
+    el.video.removeAttribute('src');
+    el.video.load();
+    el.video.hidden = false;
+
+    state.mediaMode = 'video';
+    state.photoImages = [];
+    state.photoIndex = 0;
+    if (el.photoWrap) el.photoWrap.hidden = true;
+    if (el.photoImg) el.photoImg.removeAttribute('src');
+    if (el.photoAudio) {
+      el.photoAudio.pause();
+      el.photoAudio.removeAttribute('src');
+      el.photoAudio.load();
+    }
+  }
+
+  function showPipPhotoSlide(idx) {
+    const imgs = state.photoImages;
+    if (!imgs.length) return;
+    const clamped = ((idx % imgs.length) + imgs.length) % imgs.length;
+    state.photoIndex = clamped;
+    el.photoImg.src = imgs[clamped];
+
+    const multi = imgs.length > 1;
+    el.photoCounter.hidden = !multi;
+    el.photoCounter.textContent = `${clamped + 1} / ${imgs.length}`;
+    el.photoPrevBtn.hidden = !multi;
+    el.photoNextBtn.hidden = !multi;
+    el.photoDots.hidden = !multi;
+
+    if (multi) {
+      el.photoDots.innerHTML = '';
+      for (let i = 0; i < imgs.length; i++) {
+        const dot = document.createElement('button');
+        dot.type = 'button';
+        dot.className = 'pip-photo-dot' + (i === clamped ? ' active' : '');
+        dot.addEventListener('click', (e) => {
+          e.stopPropagation();
+          showPipPhotoSlide(i);
+        });
+        el.photoDots.appendChild(dot);
+      }
+    }
+  }
+
+  function stepPipPhoto(delta) {
+    if (state.mediaMode !== 'photo' || state.photoImages.length < 2) return;
+    showPipPhotoSlide(state.photoIndex + delta);
   }
 
   function updateLikeBtn(liked) {
@@ -167,10 +230,8 @@
     el.caption.textContent = item.title || item.description || '';
     updateLikeBtn(Boolean(item.liked));
 
-    // Abort previous video immediately to keep RAM flat
-    el.video.pause();
-    el.video.removeAttribute('src');
-    el.video.load();
+    // Abort previous video/photo immediately to keep RAM flat
+    releasePipMedia();
 
     // Prefetch more feed items when near the end
     if (state.config.source === 'feed' && state.items.length - idx <= 3) {
@@ -182,17 +243,29 @@
       try {
         const res = await apiJson(`/api/collections/${encodeURIComponent(state.activeCollection.id)}/video/${idx}`);
         if (reqId !== state.loadReqId) return;
-        if (res.type === 'photo') {
-          // Skip photo posts in pure video PiP or advance automatically
-          flash('Photo post → skipping');
-          setTimeout(() => step(1), 400);
-          return;
-        }
-        streamUrl = res.streamUrl;
         if (res.meta) {
           if (res.meta.author) el.author.textContent = `@${res.meta.author}`;
           if (res.meta.description || res.meta.title) el.caption.textContent = res.meta.description || res.meta.title;
         }
+        if (res.type === 'photo' && Array.isArray(res.images) && res.images.length > 0) {
+          state.mediaMode = 'photo';
+          state.photoImages = res.images;
+          state.photoIndex = 0;
+          el.video.hidden = true;
+          el.photoWrap.hidden = false;
+          el.loading.hidden = true;
+          showPipPhotoSlide(0);
+          if (res.audioUrl && el.photoAudio) {
+            el.photoAudio.volume = el.video.volume;
+            el.photoAudio.muted = el.video.muted;
+            el.photoAudio.loop = !state.config.autoScroll;
+            el.photoAudio.src = res.audioUrl;
+            el.photoAudio.play().catch(() => {});
+          }
+          updatePlayBtn();
+          return;
+        }
+        streamUrl = res.streamUrl;
       } catch {
         if (reqId !== state.loadReqId) return;
         flash('Unavailable → next');
@@ -235,6 +308,21 @@
   }
 
   function togglePlay() {
+    if (state.mediaMode === 'photo') {
+      if (el.photoAudio && el.photoAudio.getAttribute('src')) {
+        if (el.photoAudio.paused) {
+          el.photoAudio.play().catch(() => {});
+          flash('▶');
+        } else {
+          el.photoAudio.pause();
+          flash('❚❚');
+        }
+        updatePlayBtn();
+      } else if (state.photoImages.length > 1) {
+        stepPipPhoto(1);
+      }
+      return;
+    }
     if (!el.video.src) return;
     if (el.video.paused) {
       el.video.play().catch(() => {});
@@ -306,8 +394,48 @@
 
   el.muteBtn.addEventListener('click', () => {
     el.video.muted = !el.video.muted;
+    if (el.photoAudio) el.photoAudio.muted = el.video.muted;
     localStorage.setItem('tt_muted', el.video.muted ? '1' : '0');
     updateMuteBtn();
+  });
+
+  if (el.photoAudio) {
+    el.photoAudio.addEventListener('playing', updatePlayBtn);
+    el.photoAudio.addEventListener('pause', updatePlayBtn);
+    el.photoAudio.addEventListener('ended', () => {
+      if (state.mediaMode === 'photo' && state.config.autoScroll) {
+        step(1);
+      }
+    });
+  }
+
+  if (el.photoPrevBtn) {
+    el.photoPrevBtn.addEventListener('click', (e) => { e.stopPropagation(); stepPipPhoto(-1); });
+  }
+  if (el.photoNextBtn) {
+    el.photoNextBtn.addEventListener('click', (e) => { e.stopPropagation(); stepPipPhoto(1); });
+  }
+  if (el.photoImg) {
+    el.photoImg.addEventListener('pointerdown', (e) => {
+      downScreenX = e.screenX;
+      downScreenY = e.screenY;
+      downWinX = window.screenX;
+      downWinY = window.screenY;
+    });
+    el.photoImg.addEventListener('click', (e) => {
+      const movedCursor = Math.abs(e.screenX - downScreenX) >= 5 || Math.abs(e.screenY - downScreenY) >= 5;
+      const movedWindow = Math.abs(window.screenX - downWinX) >= 3 || Math.abs(window.screenY - downWinY) >= 3;
+      if (movedCursor || movedWindow) return;
+      if (state.photoImages.length > 1) stepPipPhoto(1);
+      else togglePlay();
+    });
+  }
+
+  document.addEventListener('keydown', (e) => {
+    if (state.mediaMode === 'photo') {
+      if (e.key === 'ArrowRight') { e.preventDefault(); stepPipPhoto(1); }
+      else if (e.key === 'ArrowLeft') { e.preventDefault(); stepPipPhoto(-1); }
+    }
   });
 
   el.autoBtn.addEventListener('click', async () => {
@@ -365,6 +493,7 @@
     el.opacitySlider.value = String(state.config.opacity ?? 0.9);
     el.autoBtn.setAttribute('aria-pressed', state.config.autoScroll ? 'true' : 'false');
     el.video.loop = !state.config.autoScroll;
+    if (el.photoAudio) el.photoAudio.loop = !state.config.autoScroll;
     applyLockUI(data.locked);
 
     if (!initialized || prevSource !== state.config.source || prevCol !== state.config.collectionId || prevRegion !== state.config.region) {

@@ -11,6 +11,16 @@
   <div class="pip-shell" id="pipShell">
     <video id="pipVideo" class="pip-video" playsinline preload="auto"></video>
 
+    <!-- Photo Carousel Mode inside DoomScroll PiP -->
+    <div class="pip-photo-wrap" id="pipPhotoWrap" hidden>
+      <img id="pipPhotoImg" class="pip-photo-img" alt="">
+      <audio id="pipPhotoAudio" loop preload="auto"></audio>
+      <div class="pip-photo-counter" id="pipPhotoCounter" hidden>1 / 1</div>
+      <button type="button" class="pip-photo-nav pip-photo-prev" id="pipPhotoPrevBtn" title="Previous photo" hidden>‹</button>
+      <button type="button" class="pip-photo-nav pip-photo-next" id="pipPhotoNextBtn" title="Next photo" hidden>›</button>
+      <div class="pip-photo-dots" id="pipPhotoDots" hidden></div>
+    </div>
+
     <div class="pip-loading" id="pipLoading" hidden>
       <div class="pip-spinner"></div>
     </div>
