@@ -49,7 +49,11 @@ const DEFAULT_DOOMSCROLL_CONFIG = {
   },
 };
 
-let store = { collections: [], doomscroll: { ...DEFAULT_DOOMSCROLL_CONFIG, hotkeys: { ...DEFAULT_DOOMSCROLL_CONFIG.hotkeys } } };
+let store = {
+  collections: [],
+  tiktokAccount: null,
+  doomscroll: { ...DEFAULT_DOOMSCROLL_CONFIG, hotkeys: { ...DEFAULT_DOOMSCROLL_CONFIG.hotkeys } },
+};
 
 function loadStore() {
   try {
@@ -58,6 +62,9 @@ function loadStore() {
       const parsed = JSON.parse(raw);
       if (parsed && Array.isArray(parsed.collections)) {
         store.collections = parsed.collections;
+      }
+      if (parsed && parsed.tiktokAccount && typeof parsed.tiktokAccount === 'object') {
+        store.tiktokAccount = parsed.tiktokAccount;
       }
       if (parsed && parsed.doomscroll && typeof parsed.doomscroll === 'object') {
         store.doomscroll = {
@@ -1496,8 +1503,14 @@ const server = http.createServer(async (req, res) => {
   const pathname = urlObj.pathname;
 
   try {
-    // CORS preflight for TikTok browser capture script & clean TikTok PiP SSE/close
-    if (req.method === 'OPTIONS' && (pathname === '/api/import/videos' || pathname === '/api/doomscroll/events' || pathname === '/api/doomscroll/close')) {
+    // CORS preflight for TikTok browser capture script & clean TikTok PiP SSE/close/account sync
+    if (
+      req.method === 'OPTIONS' &&
+      (pathname === '/api/import/videos' ||
+        pathname === '/api/doomscroll/events' ||
+        pathname === '/api/doomscroll/close' ||
+        pathname === '/api/tiktok/account')
+    ) {
       setCorsForImport(req, res);
       res.writeHead(204);
       res.end();
@@ -1582,7 +1595,33 @@ const server = http.createServer(async (req, res) => {
         || fs.existsSync(path.join(tauriProfile, 'EBWebView', 'Default', 'Cookies'));
       const hasEdgeSession = fs.existsSync(path.join(edgeProfile, 'Default', 'Network', 'Cookies'))
         || fs.existsSync(path.join(edgeProfile, 'Default', 'Cookies'));
-      return sendJson(res, 200, { ok: true, hasSession: hasTauriSession || hasEdgeSession });
+      return sendJson(res, 200, {
+        ok: true,
+        hasSession: hasTauriSession || hasEdgeSession || Boolean(store.tiktokAccount),
+        account: store.tiktokAccount || null,
+      });
+    }
+
+    if (req.method === 'POST' && pathname === '/api/tiktok/account') {
+      setCorsForImport(req, res);
+      const body = await readJsonBody(req);
+      const username = String(body.username || '').replace(/^@/, '').trim();
+      const nickname = String(body.nickname || '').trim();
+      const avatar = typeof body.avatar === 'string' && /^https?:\/\//i.test(body.avatar.trim())
+        ? body.avatar.trim()
+        : '';
+      if (!username && !nickname) {
+        return sendJson(res, 400, { error: 'Missing account info' });
+      }
+      store.tiktokAccount = {
+        username: username || nickname,
+        nickname: nickname || username,
+        avatar,
+        updatedAt: Date.now(),
+      };
+      scheduleSave();
+      broadcastDoom('tiktok-account', { hasSession: true, account: store.tiktokAccount });
+      return sendJson(res, 200, { ok: true, account: store.tiktokAccount });
     }
 
     if (req.method === 'POST' && pathname === '/api/tiktok/login') {
@@ -1626,10 +1665,14 @@ const server = http.createServer(async (req, res) => {
         doomState.closeRequested = true;
         broadcastDoom('command', { command: 'close' });
       }
+      killAllPipProcessesSync();
+      store.tiktokAccount = null;
+      saveStoreNow();
       for (const dir of [path.join(DATA_DIR, 'tauri-webview-profile'), path.join(DATA_DIR, 'pip-profile')]) {
         try { fs.rmSync(dir, { recursive: true, force: true }); } catch {}
       }
-      return sendJson(res, 200, { ok: true, hasSession: false });
+      broadcastDoom('tiktok-account', { hasSession: false, account: null });
+      return sendJson(res, 200, { ok: true, hasSession: false, account: null });
     }
 
     // DoomScroll PiP state & config

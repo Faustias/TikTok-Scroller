@@ -43,19 +43,23 @@ mod win {
     use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
     use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
     use windows_sys::Win32::Graphics::Dwm::{DwmSetWindowAttribute, DWMWA_WINDOW_CORNER_PREFERENCE};
+    use windows_sys::Win32::System::Threading::GetCurrentThreadId;
     use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
         GetAsyncKeyState, RegisterHotKey, UnregisterHotKey, MOD_ALT, MOD_CONTROL, MOD_NOREPEAT,
         MOD_SHIFT, MOD_WIN, VK_LBUTTON, VK_RBUTTON,
     };
     use windows_sys::Win32::UI::WindowsAndMessaging::{
-        CallNextHookEx, GetCursorPos, GetWindowLongPtrW, GetWindowRect, IsIconic, IsWindow,
-        IsWindowVisible, PeekMessageW, PostMessageW, SetLayeredWindowAttributes,
-        SetWindowLongPtrW, SetWindowPos, SetWindowsHookExW, ShowWindow, UnhookWindowsHookEx,
-        GWL_EXSTYLE, HWND_TOPMOST, LWA_ALPHA, MSG, MSLLHOOKSTRUCT, PM_REMOVE, SWP_FRAMECHANGED,
-        SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SW_SHOWNOACTIVATE, WH_MOUSE_LL, WM_CLOSE,
-        WM_HOTKEY, WM_MOUSEWHEEL, WS_EX_APPWINDOW, WS_EX_LAYERED, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
-        WS_EX_TRANSPARENT,
+        CallNextHookEx, GetCursorPos, GetMessageW, GetWindowLongPtrW, GetWindowRect, IsIconic,
+        IsWindow, IsWindowVisible, PeekMessageW, PostMessageW, PostThreadMessageW,
+        SetLayeredWindowAttributes, SetWindowLongPtrW, SetWindowPos, SetWindowsHookExW, ShowWindow,
+        UnhookWindowsHookEx, GWL_EXSTYLE, HHOOK, HWND_TOPMOST, LWA_ALPHA, MSG, MSLLHOOKSTRUCT,
+        PM_REMOVE, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SW_SHOWNOACTIVATE,
+        WH_MOUSE_LL, WM_APP, WM_CLOSE, WM_HOTKEY, WM_MOUSEWHEEL, WM_QUIT, WS_EX_APPWINDOW,
+        WS_EX_LAYERED, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT,
     };
+
+    const WM_HOOK_ENABLE: u32 = WM_APP + 1;
+    const WM_HOOK_DISABLE: u32 = WM_APP + 2;
 
     static HOLD_ACTIVE: AtomicBool = AtomicBool::new(false);
     static PENDING_WHEEL_DIR: AtomicI32 = AtomicI32::new(0);
@@ -77,6 +81,46 @@ mod win {
             }
         }
         CallNextHookEx(std::ptr::null_mut(), code, wparam, lparam)
+    }
+
+    // Dedicated zero-sleep GetMessageW thread that installs WH_MOUSE_LL ONLY while Hold is pressed.
+    // When Hold is released, no global mouse hook exists at all -> 100% native cursor FPS!
+    fn spawn_mouse_hook_thread() -> u32 {
+        let (tx, rx) = std::sync::mpsc::channel::<u32>();
+        thread::spawn(move || unsafe {
+            let mut msg = std::mem::zeroed::<MSG>();
+            // Ensure thread message queue exists before sending thread ID
+            PeekMessageW(&mut msg, std::ptr::null_mut(), 0, 0, 0);
+            let tid = GetCurrentThreadId();
+            let _ = tx.send(tid);
+
+            let mut hook: HHOOK = std::ptr::null_mut();
+            while GetMessageW(&mut msg, std::ptr::null_mut(), 0, 0) > 0 {
+                match msg.message {
+                    WM_HOOK_ENABLE => {
+                        if hook.is_null() {
+                            hook = SetWindowsHookExW(
+                                WH_MOUSE_LL,
+                                Some(low_level_mouse_proc),
+                                std::ptr::null_mut(),
+                                0,
+                            );
+                        }
+                    }
+                    WM_HOOK_DISABLE => {
+                        if !hook.is_null() {
+                            UnhookWindowsHookEx(hook);
+                            hook = std::ptr::null_mut();
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            if !hook.is_null() {
+                UnhookWindowsHookEx(hook);
+            }
+        });
+        rx.recv().unwrap_or(0)
     }
 
     fn key_name_to_vk(k: &str) -> u32 {
@@ -228,7 +272,7 @@ mod win {
         let _ = ureq::post(&url).send_json(ureq::json!({ "command": cmd }));
     }
 
-    pub fn run_controller_loop(hwnd_raw: isize, base_url: String) {
+    pub fn run_controller_loop(hwnd_raw: isize, base_url: String, webview: tauri::WebviewWindow) {
         let hwnd = hwnd_raw as HWND;
         setup_window(hwnd);
 
@@ -247,6 +291,7 @@ mod win {
         let mut last_alpha: i32 = -1;
         let mut last_locked = false;
         let mut temp_unlocked = false;
+        let mut last_hold_active = false;
 
         // Drag state: 0=none, 1=move, 2=resize, 3=free-pending, 4=free-move
         let mut drag_mode = 0u8;
@@ -254,17 +299,24 @@ mod win {
         let mut start_rect = RECT { left: 0, top: 0, right: 0, bottom: 0 };
         let mut tick: u64 = 0;
 
-        let mouse_hook = unsafe {
-            SetWindowsHookExW(WH_MOUSE_LL, Some(low_level_mouse_proc), std::ptr::null_mut(), 0)
-        };
+        let hook_tid = spawn_mouse_hook_thread();
         let mut last_wheel_tick: u64 = 0;
+
+        let sync_web_flags = |wv: &tauri::WebviewWindow, locked: bool, hold: bool| {
+            let js = format!(
+                "if(document.body){{document.body.classList.toggle('__tt-locked',{});document.body.classList.toggle('__tt-hold-active',{});}}",
+                if locked { "true" } else { "false" },
+                if hold { "true" } else { "false" }
+            );
+            let _ = wv.eval(&js);
+        };
 
         loop {
             unsafe {
                 if IsWindow(hwnd) == 0 {
                     break;
                 }
-                // 1. Poll global hotkeys & pump messages for WH_MOUSE_LL hook
+                // 1. Poll global hotkeys
                 let mut msg = std::mem::zeroed::<MSG>();
                 while PeekMessageW(&mut msg, std::ptr::null_mut(), 0, 0, PM_REMOVE) != 0 {
                     if msg.message == WM_HOTKEY {
@@ -277,6 +329,7 @@ mod win {
                                 last_locked = !last_locked;
                                 let a = if last_alpha >= 0 { last_alpha as u8 } else { 230 };
                                 apply_overlay(hwnd, a, last_locked && !temp_unlocked);
+                                sync_web_flags(&webview, last_locked, last_hold_active);
                                 send_command(&base_url, "toggleLock");
                             } else {
                                 send_command(&base_url, action);
@@ -287,7 +340,15 @@ mod win {
 
                 // 2. Hold-to-Move (LMB) / Resize (RMB) / Global Wheel Scroll + Free LMB drag when unlocked
                 let hold_active = test_hold(&hold_vks);
-                HOLD_ACTIVE.store(hold_active, Ordering::Relaxed);
+                if hold_active != last_hold_active {
+                    last_hold_active = hold_active;
+                    HOLD_ACTIVE.store(hold_active, Ordering::Relaxed);
+                    if hook_tid != 0 {
+                        let msg_id = if hold_active { WM_HOOK_ENABLE } else { WM_HOOK_DISABLE };
+                        PostThreadMessageW(hook_tid, msg_id, 0, 0);
+                    }
+                    sync_web_flags(&webview, last_locked, hold_active);
+                }
 
                 let wheel_dir = PENDING_WHEEL_DIR.swap(0, Ordering::Relaxed);
                 if wheel_dir != 0 && tick.saturating_sub(last_wheel_tick) >= 14 {
@@ -409,6 +470,7 @@ mod win {
                                 last_alpha = alpha as i32;
                                 last_locked = locked;
                                 apply_overlay(hwnd, alpha, locked && !temp_unlocked);
+                                sync_web_flags(&webview, last_locked, last_hold_active);
                             }
 
                             if let Some(hks) = cfg.hotkeys {
@@ -447,8 +509,9 @@ mod win {
         }
 
         unsafe {
-            if !mouse_hook.is_null() {
-                UnhookWindowsHookEx(mouse_hook);
+            if hook_tid != 0 {
+                PostThreadMessageW(hook_tid, WM_HOOK_DISABLE, 0, 0);
+                PostThreadMessageW(hook_tid, WM_QUIT, 0, 0);
             }
             HOLD_ACTIVE.store(false, Ordering::Relaxed);
             for id in 1..=6 {
@@ -585,10 +648,24 @@ fn build_tiktok_clean_script(base_url: &str) -> String {
         left: 78px;
       }
       body:hover #__tt-pip-close,
-      body:hover #__tt-pip-sidebar-btn { opacity: 1; }
-      body.__tt-locked #__tt-pip-close,
-      body.__tt-locked #__tt-pip-sidebar-btn { display: none !important; }
-      body.__tt-locked #__tt-pip-lock { display: block !important; }
+      body:hover #__tt-pip-sidebar-btn,
+      body.__tt-hold-active #__tt-pip-close,
+      body.__tt-hold-active #__tt-pip-sidebar-btn { opacity: 1 !important; }
+      body.__tt-locked:not(.__tt-hold-active) #__tt-pip-close,
+      body.__tt-locked:not(.__tt-hold-active) #__tt-pip-sidebar-btn,
+      body.__tt-locked:not(.__tt-hold-active) #__tt-pip-lock,
+      body.__tt-locked:not(.__tt-hold-active) [data-tt-sidebar="1"],
+      body.__tt-locked:not(.__tt-hold-active) [data-tt-ui="1"] {
+        opacity: 0 !important;
+        pointer-events: none !important;
+      }
+      body.__tt-locked.__tt-hold-active #__tt-pip-lock {
+        display: block !important;
+        opacity: 1 !important;
+      }
+      [data-tt-ui="1"] {
+        transition: opacity 0.16s ease !important;
+      }
     `;
     (document.head || document.documentElement).appendChild(style);
   };
@@ -654,15 +731,44 @@ fn build_tiktok_clean_script(base_url: &str) -> String {
 
     const v = getActiveVideo();
     if (v) {
-      let cur = v.parentElement;
+      // Tag ancestors of active video so we can cleanly hide sibling UI overlays in Lock mode
+      const pathSet = new Set();
+      let cur = v;
       while (cur && cur !== document.body && cur !== document.documentElement) {
+        pathSet.add(cur);
+        cur = cur.parentElement;
+      }
+      cur = v.parentElement;
+      let depth = 0;
+      while (cur && cur !== document.body && cur !== document.documentElement && depth < 14) {
         const cs = getComputedStyle(cur);
         const ml = parseFloat(cs.marginLeft) || 0;
         const pl = parseFloat(cs.paddingLeft) || 0;
         if (ml >= 40 || pl >= 40 || cur.tagName === 'MAIN' || cur.id === 'main-content-homepage_hot') {
           cur.setAttribute('data-tt-main-col', '1');
         }
+        // Any direct child sibling that doesn't contain the active video is an overlay/UI element
+        for (const child of cur.children) {
+          if (
+            child !== v &&
+            !pathSet.has(child) &&
+            !(child.id && child.id.startsWith('__tt-')) &&
+            !child.querySelector?.('video')
+          ) {
+            child.setAttribute('data-tt-ui', '1');
+          }
+        }
         cur = cur.parentElement;
+        depth++;
+      }
+    }
+    // Also explicitly tag known TikTok UI controls/bars in case they live outside the video ancestor chain
+    const extraUi = document.querySelectorAll(
+      'header, [data-e2e="arrow-right"], [data-e2e="arrow-left"], [class*="ActionBar"], [class*="DivActionItemContainer"], [class*="DivMediaControls"], [class*="DivVideoControl"]'
+    );
+    for (const el of extraUi) {
+      if (!(el.id && el.id.startsWith('__tt-')) && !el.querySelector?.('video')) {
+        el.setAttribute('data-tt-ui', '1');
       }
     }
   };
@@ -822,6 +928,96 @@ fn build_tiktok_clean_script(base_url: &str) -> String {
     tpl.replace("__BASE_URL__", base_url)
 }
 
+fn build_tiktok_account_sync_script(base_url: &str) -> String {
+    let tpl = r#"
+(() => {
+  if (window.__ttAccountSyncInit) return;
+  window.__ttAccountSyncInit = true;
+  const BASE = '__BASE_URL__';
+  let lastSent = '';
+
+  const report = (username, nickname, avatar) => {
+    const u = String(username || '').replace(/^@/, '').trim();
+    const n = String(nickname || '').trim();
+    const a = String(avatar || '').trim();
+    if (!u && !n) return;
+    const sig = u + '|' + n + '|' + a;
+    if (sig === lastSent) return;
+    lastSent = sig;
+    fetch(BASE + '/api/tiktok/account', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ username: u, nickname: n, avatar: a }),
+    }).catch(() => {});
+  };
+
+  const extractFromPageData = () => {
+    try {
+      const rehyd = window.__UNIVERSAL_DATA_FOR_REHYDRATION__;
+      const u1 = rehyd?.__DEFAULT_SCOPE__?.['webapp.app-context']?.user;
+      if (u1 && (u1.uniqueId || u1.nickName)) {
+        const av = Array.isArray(u1.avatarUri) ? u1.avatarUri[0] : (u1.avatarUri || '');
+        report(u1.uniqueId, u1.nickName, av);
+        return true;
+      }
+    } catch {}
+    try {
+      const sigiEl = document.getElementById('SIGI_STATE');
+      if (sigiEl?.textContent) {
+        const sigi = JSON.parse(sigiEl.textContent);
+        const u2 = sigi?.AppContext?.appContext?.user;
+        if (u2 && (u2.uniqueId || u2.nickName)) {
+          const av = Array.isArray(u2.avatarUri) ? u2.avatarUri[0] : (u2.avatarUri || '');
+          report(u2.uniqueId, u2.nickName, av);
+          return true;
+        }
+      }
+    } catch {}
+    return false;
+  };
+
+  const fetchAccountApi = async () => {
+    try {
+      const r = await fetch('/passport/web/account/info/', { credentials: 'include' });
+      if (!r.ok) return false;
+      const d = await r.json();
+      const info = d?.data;
+      if (info && (info.username || info.screen_name)) {
+        report(info.username || '', info.screen_name || info.username || '', info.avatar_url || '');
+        return true;
+      }
+    } catch {}
+    return false;
+  };
+
+  const extractFromDom = () => {
+    try {
+      const profLink = document.querySelector('a[data-e2e="nav-profile"][href*="/@"], a[href*="/@"][data-e2e*="profile"]');
+      const href = profLink?.getAttribute('href') || '';
+      const m = href.match(/\/@([^/?#]+)/);
+      const img = profLink?.querySelector('img') || document.querySelector('[data-e2e="profile-icon"] img');
+      if (m && m[1]) {
+        report(decodeURIComponent(m[1]), img?.alt || decodeURIComponent(m[1]), img?.src || '');
+        return true;
+      }
+    } catch {}
+    return false;
+  };
+
+  let attempts = 0;
+  const poll = async () => {
+    attempts++;
+    if (extractFromPageData()) return;
+    if (await fetchAccountApi()) return;
+    if (extractFromDom()) return;
+    if (attempts < 40) setTimeout(poll, 2500);
+  };
+  setTimeout(poll, 1200);
+})();
+"#;
+    tpl.replace("__BASE_URL__", base_url)
+}
+
 fn main() {
     let port = env::var("TT_PORT").unwrap_or_else(|_| "47832".to_string());
     let base_url = format!("http://127.0.0.1:{}", port);
@@ -848,6 +1044,7 @@ fn main() {
                     .decorations(true)
                     .always_on_top(false)
                     .center()
+                    .initialization_script(&build_tiktok_account_sync_script(&base_url))
                     .build()?;
                 return Ok(());
             }
@@ -867,7 +1064,12 @@ fn main() {
                 .shadow(false);
 
             if is_tiktok_site {
-                builder = builder.initialization_script(&build_tiktok_clean_script(&base_url));
+                let combined_script = format!(
+                    "{}\n{}",
+                    build_tiktok_clean_script(&base_url),
+                    build_tiktok_account_sync_script(&base_url)
+                );
+                builder = builder.initialization_script(&combined_script);
             }
 
             let window = builder.build()?;
@@ -877,8 +1079,9 @@ fn main() {
                 if let Ok(hwnd) = window.hwnd() {
                     let hwnd_raw = hwnd.0 as isize;
                     let url_clone = base_url.clone();
+                    let wv_clone = window.clone();
                     thread::spawn(move || {
-                        win::run_controller_loop(hwnd_raw, url_clone);
+                        win::run_controller_loop(hwnd_raw, url_clone, wv_clone);
                     });
                 }
             }

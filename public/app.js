@@ -439,6 +439,9 @@
       const key = node.getAttribute('data-i18n');
       if (key) node.textContent = t(key);
     }
+    if (typeof renderTikTokAccount === 'function' && lastTikTokAccount) {
+      renderTikTokAccount(lastTikTokAccount.hasSession, lastTikTokAccount.account);
+    }
     for (const node of document.querySelectorAll('[data-i18n-placeholder]')) {
       const key = node.getAttribute('data-i18n-placeholder');
       if (key) node.setAttribute('placeholder', t(key));
@@ -592,6 +595,13 @@
 
     helpDialog: document.getElementById('helpDialog'),
     doomScrollBtn: document.getElementById('doomScrollBtn'),
+    topbarAccountPill: document.getElementById('topbarAccountPill'),
+    topbarAccountAvatar: document.getElementById('topbarAccountAvatar'),
+    topbarAccountFallback: document.getElementById('topbarAccountFallback'),
+    topbarAccountName: document.getElementById('topbarAccountName'),
+    tiktokAccountAvatar: document.getElementById('tiktokAccountAvatar'),
+    tiktokAccountFallback: document.getElementById('tiktokAccountFallback'),
+    tiktokAccountTitle: document.getElementById('tiktokAccountTitle'),
     doomScrollDialog: document.getElementById('doomScrollDialog'),
     doomStatusDot: document.getElementById('doomStatusDot'),
     doomStatusLabel: document.getElementById('doomStatusLabel'),
@@ -2589,7 +2599,7 @@
     for (const btn of document.querySelectorAll('#doomScrollDialog .hotkey-btn')) {
       const k = btn.dataset.hk;
       if (k && recordingHotkeyKey !== k) {
-        btn.textContent = hks[k] || '—';
+        btn.textContent = hks[k] || '-';
       }
     }
   }
@@ -2606,16 +2616,83 @@
     }
   }
 
+  let lastTikTokAccount = { hasSession: false, account: null };
+  function renderTikTokAccount(hasSession, account) {
+    lastTikTokAccount = { hasSession: Boolean(hasSession), account: account || null };
+    const acc = account && (account.username || account.nickname) ? account : null;
+    const displayName = acc ? (acc.nickname || acc.username) : '';
+    const handle = acc?.username ? `@${acc.username.replace(/^@/, '')}` : '';
+    const avatarSrc = acc?.avatar ? `/api/thumb?url=${encodeURIComponent(acc.avatar)}` : '';
+    const initial = (displayName || 'T').charAt(0).toUpperCase();
+
+    if (el.tiktokAccountTitle) {
+      el.tiktokAccountTitle.textContent = acc ? displayName : t('tiktokAccountTitle');
+    }
+    if (el.tiktokAccountStatus) {
+      el.tiktokAccountStatus.textContent = acc
+        ? (handle && handle !== displayName ? handle : t('tiktokAccountSigned'))
+        : (hasSession ? t('tiktokAccountSigned') : t('tiktokAccountNotSigned'));
+    }
+    if (el.tiktokAccountAvatar && el.tiktokAccountFallback) {
+      if (acc && avatarSrc) {
+        el.tiktokAccountAvatar.src = avatarSrc;
+        el.tiktokAccountAvatar.hidden = false;
+        el.tiktokAccountFallback.hidden = true;
+        el.tiktokAccountAvatar.onerror = () => {
+          el.tiktokAccountAvatar.hidden = true;
+          el.tiktokAccountFallback.textContent = initial;
+          el.tiktokAccountFallback.hidden = false;
+        };
+      } else if (acc) {
+        el.tiktokAccountAvatar.hidden = true;
+        el.tiktokAccountFallback.textContent = initial;
+        el.tiktokAccountFallback.hidden = false;
+      } else {
+        el.tiktokAccountAvatar.hidden = true;
+        el.tiktokAccountFallback.hidden = true;
+      }
+    }
+    if (el.tiktokLogoutBtn) {
+      el.tiktokLogoutBtn.hidden = !hasSession;
+    }
+
+    if (el.topbarAccountPill) {
+      if (acc) {
+        el.topbarAccountPill.hidden = false;
+        if (el.topbarAccountName) el.topbarAccountName.textContent = displayName;
+        if (el.topbarAccountAvatar && el.topbarAccountFallback) {
+          if (avatarSrc) {
+            el.topbarAccountAvatar.src = avatarSrc;
+            el.topbarAccountAvatar.hidden = false;
+            el.topbarAccountFallback.hidden = true;
+            el.topbarAccountAvatar.onerror = () => {
+              el.topbarAccountAvatar.hidden = true;
+              el.topbarAccountFallback.textContent = initial;
+              el.topbarAccountFallback.hidden = false;
+            };
+          } else {
+            el.topbarAccountAvatar.hidden = true;
+            el.topbarAccountFallback.textContent = initial;
+            el.topbarAccountFallback.hidden = false;
+          }
+        }
+      } else {
+        el.topbarAccountPill.hidden = true;
+      }
+    }
+  }
+
   async function refreshTikTokAccountStatus() {
     try {
       const res = await apiFetch('/api/tiktok/account');
-      if (el.tiktokAccountStatus) {
-        el.tiktokAccountStatus.textContent = res.hasSession ? t('tiktokAccountSigned') : t('tiktokAccountNotSigned');
-      }
-      if (el.tiktokLogoutBtn) {
-        el.tiktokLogoutBtn.hidden = !res.hasSession;
-      }
+      renderTikTokAccount(Boolean(res.hasSession), res.account || null);
     } catch {}
+  }
+
+  if (el.topbarAccountPill && el.doomScrollDialog) {
+    el.topbarAccountPill.addEventListener('click', () => {
+      el.doomScrollBtn?.click();
+    });
   }
 
   if (el.tiktokLoginBtn) {
@@ -3054,6 +3131,12 @@
         }
       } catch {}
     });
+    doomEs.addEventListener('tiktok-account', (ev) => {
+      try {
+        const d = JSON.parse(ev.data);
+        renderTikTokAccount(Boolean(d.hasSession), d.account || null);
+      } catch {}
+    });
     doomEs.addEventListener('command', (ev) => {
       if (!doomPlayer.active) return;
       try {
@@ -3079,5 +3162,6 @@
 
   // Initial Load
   applyLanguage(currentLang);
+  refreshTikTokAccountStatus();
   loadCollectionsList({ autoSelect: true });
 })();

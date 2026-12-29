@@ -95,6 +95,11 @@
         </div>
 
         <div class="topbar-right">
+          <button type="button" class="topbar-account-pill glass" id="topbarAccountPill" hidden title="TikTok Account">
+            <img class="topbar-account-avatar" id="topbarAccountAvatar" alt="" hidden>
+            <span class="topbar-account-fallback" id="topbarAccountFallback" hidden>T</span>
+            <span class="topbar-account-name" id="topbarAccountName"></span>
+          </button>
           <button type="button" class="btn btn-sm doom-topbar-btn glass" id="doomScrollBtn" data-i18n-title="doomBtnTitle" title="DoomScroll PiP Mode">
             <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="3" width="20" height="14" rx="2"/><rect x="12" y="9" width="8" height="6" rx="1" fill="currentColor" stroke="none"/></svg>
             <span data-i18n="doomBtnLabel">DoomScroll PiP</span>
@@ -507,9 +512,13 @@
       </div>
 
       <div class="doom-account-card">
-        <div class="doom-account-info">
-          <span class="doom-account-title" data-i18n="tiktokAccountTitle">TikTok Account</span>
-          <span class="doom-account-sub" id="tiktokAccountStatus" data-i18n="tiktokAccountNotSigned">Not signed in</span>
+        <div class="doom-account-left">
+          <img class="doom-account-avatar" id="tiktokAccountAvatar" alt="" hidden>
+          <div class="doom-account-avatar-fallback" id="tiktokAccountFallback" hidden>T</div>
+          <div class="doom-account-info">
+            <span class="doom-account-title" id="tiktokAccountTitle" data-i18n="tiktokAccountTitle">TikTok Account</span>
+            <span class="doom-account-sub" id="tiktokAccountStatus" data-i18n="tiktokAccountNotSigned">Not signed in</span>
+          </div>
         </div>
         <div class="doom-status-actions">
           <button type="button" class="btn btn-secondary btn-sm" id="tiktokLoginBtn" data-i18n="tiktokLoginBtn">Log in to TikTok</button>
