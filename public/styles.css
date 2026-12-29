@@ -1260,6 +1260,76 @@ body.is-resizing-player * {
   gap: 10px 16px;
 }
 
+.doom-collapse-box {
+  border-radius: var(--radius-md);
+  background: var(--bg-surface);
+  border: 1px solid var(--border);
+  overflow: hidden;
+}
+
+.doom-collapse-summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 10px 12px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-primary);
+  cursor: pointer;
+  list-style: none;
+  user-select: none;
+}
+
+.doom-collapse-summary::-webkit-details-marker {
+  display: none;
+}
+
+.doom-collapse-chevron {
+  color: var(--text-secondary);
+  font-size: 12px;
+  transition: transform 0.16s ease;
+}
+
+.doom-collapse-box:not([open]) .doom-collapse-chevron {
+  transform: rotate(-90deg);
+}
+
+.doom-collapse-body {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 8px 12px 10px;
+  border-top: 1px solid var(--border);
+}
+
+.hotkey-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.hotkey-reset-btn {
+  width: 26px;
+  height: 26px;
+  border-radius: 7px;
+  border: 1px solid var(--border);
+  background: var(--bg-root);
+  color: var(--text-secondary);
+  font-size: 13px;
+  line-height: 1;
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+  transition: color 0.15s, border-color 0.15s, background 0.15s;
+}
+
+.hotkey-reset-btn:hover {
+  color: var(--text-primary);
+  border-color: var(--border-strong);
+  background: var(--bg-surface-hover);
+}
+
 .doom-status-info {
   display: flex;
   align-items: center;

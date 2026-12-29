@@ -607,8 +607,10 @@ fn build_tiktok_clean_script(base_url: &str) -> String {
   window.__ttCleanPipInit = true;
   const BASE = '__BASE_URL__';
   let autoScroll = true;
+  let autoSkipEndedLives = true;
   let isLocked = false;
   let showSidebar = false;
+  let liveSkipCooldownUntil = 0;
 
   const injectCss = () => {
     if (document.getElementById('__tt-clean-pip-css')) return;
@@ -674,15 +676,29 @@ fn build_tiktok_clean_script(base_url: &str) -> String {
       #__tt-pip-lock {
         position: fixed;
         top: 8px;
-        right: 8px;
+        right: 42px;
         z-index: 2147483647;
-        padding: 3px 8px;
-        border-radius: 999px;
-        background: rgba(254, 44, 85, 0.82);
+        height: 26px;
+        padding: 0 9px;
+        border-radius: 8px;
+        border: 1px solid rgba(255, 255, 255, 0.22);
+        background: rgba(17, 19, 27, 0.8);
         color: #fff;
-        font: 700 10px system-ui, sans-serif;
-        pointer-events: none;
-        display: none;
+        font: 700 11px system-ui, sans-serif;
+        cursor: pointer;
+        display: inline-flex;
+        align-items: center;
+        gap: 4px;
+        opacity: 0;
+        transition: opacity 0.15s, background 0.15s, border-color 0.15s;
+      }
+      #__tt-pip-lock:hover {
+        background: rgba(254, 44, 85, 0.88);
+        border-color: rgba(254, 44, 85, 0.95);
+      }
+      body.__tt-locked #__tt-pip-lock {
+        background: rgba(254, 44, 85, 0.86);
+        border-color: rgba(254, 44, 85, 0.95);
       }
       #__tt-pip-close {
         position: fixed;
@@ -726,18 +742,16 @@ fn build_tiktok_clean_script(base_url: &str) -> String {
         left: 78px;
       }
       body:hover #__tt-pip-close,
+      body:hover #__tt-pip-lock,
       body:hover #__tt-pip-sidebar-btn,
       body.__tt-hold-active #__tt-pip-close,
+      body.__tt-hold-active #__tt-pip-lock,
       body.__tt-hold-active #__tt-pip-sidebar-btn { opacity: 1 !important; }
       /* Pure-video Lock mode: hide every UI element that is NOT video/canvas and does NOT contain video/canvas.
          Never sets opacity:0 or visibility:hidden on video ancestors, so Chromium GPU compositor never culls <video>! */
       body.__tt-locked:not(.__tt-hold-active) *:not(video):not(:has(video)):not(canvas):not(:has(canvas)):not(#__tt-pip-flash) {
         opacity: 0 !important;
         pointer-events: none !important;
-      }
-      body.__tt-locked.__tt-hold-active #__tt-pip-lock {
-        display: block !important;
-        opacity: 1 !important;
       }
     `;
     (document.head || document.documentElement).appendChild(style);
@@ -754,23 +768,59 @@ fn build_tiktok_clean_script(base_url: &str) -> String {
   };
 
   let sidebarBtn = null;
+  let sidebarCollapseTimer = null;
   const updateSidebarUI = () => {
     document.body?.classList.toggle('__tt-show-sidebar', showSidebar);
     if (sidebarBtn) sidebarBtn.textContent = showSidebar ? '‹' : '›';
+  };
+  const syncSidebarLockCollapse = () => {
+    const holding = Boolean(document.body?.classList.contains('__tt-hold-active'));
+    if (isLocked && !holding && showSidebar) {
+      if (!sidebarCollapseTimer) {
+        sidebarCollapseTimer = setTimeout(() => {
+          sidebarCollapseTimer = null;
+          const stillHolding = Boolean(document.body?.classList.contains('__tt-hold-active'));
+          if (isLocked && !stillHolding && showSidebar) {
+            showSidebar = false;
+            updateSidebarUI();
+          }
+        }, 1000);
+      }
+    } else if (sidebarCollapseTimer) {
+      clearTimeout(sidebarCollapseTimer);
+      sidebarCollapseTimer = null;
+    }
+  };
+
+  let lockBtnEl = null;
+  const updateLockBtnUI = () => {
+    if (!lockBtnEl) return;
+    lockBtnEl.textContent = isLocked ? '🔒 LOCKED' : '🔓 Lock';
+    lockBtnEl.title = isLocked ? 'Unlock PiP' : 'Lock PiP (click-through)';
   };
 
   const ensureHud = () => {
     if (!document.body || document.getElementById('__tt-pip-flash')) return;
     flashEl = document.createElement('div');
     flashEl.id = '__tt-pip-flash';
-    const lockEl = document.createElement('div');
-    lockEl.id = '__tt-pip-lock';
-    lockEl.textContent = '🔒 LOCKED';
+    lockBtnEl = document.createElement('button');
+    lockBtnEl.id = '__tt-pip-lock';
+    lockBtnEl.type = 'button';
+    updateLockBtnUI();
+    lockBtnEl.onclick = (e) => {
+      e.stopPropagation();
+      fetch(BASE + '/api/doomscroll/command', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ command: 'toggleLock' }),
+      }).catch(() => {});
+    };
     const closeBtn = document.createElement('button');
     closeBtn.id = '__tt-pip-close';
     closeBtn.type = 'button';
     closeBtn.textContent = '✕';
-    closeBtn.onclick = () => {
+    closeBtn.onclick = (e) => {
+      e.stopPropagation();
       fetch(BASE + '/api/doomscroll/close', { method: 'POST' }).catch(() => {});
     };
     sidebarBtn = document.createElement('button');
@@ -783,7 +833,7 @@ fn build_tiktok_clean_script(base_url: &str) -> String {
       showSidebar = !showSidebar;
       updateSidebarUI();
     };
-    document.body.append(flashEl, lockEl, closeBtn, sidebarBtn);
+    document.body.append(flashEl, lockBtnEl, closeBtn, sidebarBtn);
   };
 
   // Dynamically tag TikTok's left sidebar & main feed container (resilient to hashed CSS class names)
@@ -926,12 +976,41 @@ fn build_tiktok_clean_script(base_url: &str) -> String {
     else { v.pause(); flash('❚❚'); }
   };
 
-  // Auto-scroll + continuous layout tagging
+  // Detect ended LIVE streams in the active viewport slide and auto-skip them
+  const isEndedLiveVisible = () => {
+    const endNode = document.querySelector('[data-e2e="live-end-container"], [class*="LiveEnd"], [class*="DivLiveEnd"]');
+    if (endNode) {
+      const r = endNode.getBoundingClientRect();
+      if (r.width > 40 && r.height > 20 && r.bottom > 0 && r.top < window.innerHeight) return true;
+    }
+    const items = Array.from(document.querySelectorAll('article, [data-e2e="recommend-list-item-container"]'));
+    let activeSlide = null;
+    let bestDist = Infinity;
+    const midY = window.innerHeight / 2;
+    for (const it of items) {
+      const r = it.getBoundingClientRect();
+      if (r.height < 60) continue;
+      const dist = Math.abs((r.top + r.bottom) / 2 - midY);
+      if (dist < bestDist) { bestDist = dist; activeSlide = it; }
+    }
+    const scope = activeSlide || document.body;
+    const txt = (scope?.innerText || '').slice(0, 600);
+    return /LIVE\s+has\s+ended|LIVE\s+ended|Трансляция\s+завершен|Прямой\s+эфир\s+завершен|Эфир\s+завершен|Стрим\s+завершен/i.test(txt);
+  };
+
+  // Auto-scroll + ended LIVE auto-skip + continuous layout tagging
   const hookedVideos = new WeakSet();
   setInterval(() => {
     injectCss();
     ensureHud();
     tagTikTokLayout();
+    syncSidebarLockCollapse();
+    if (autoSkipEndedLives && Date.now() >= liveSkipCooldownUntil && isEndedLiveVisible()) {
+      liveSkipCooldownUntil = Date.now() + 2600;
+      flash('⏭ LIVE ended');
+      goNext();
+      return;
+    }
     const v = getActiveVideo();
     if (!v) return;
     v.loop = !autoScroll;
@@ -950,8 +1029,11 @@ fn build_tiktok_clean_script(base_url: &str) -> String {
       try {
         const st = JSON.parse(ev.data);
         autoScroll = Boolean(st.config?.autoScroll ?? true);
+        autoSkipEndedLives = Boolean(st.config?.autoSkipEndedLives ?? true);
         isLocked = Boolean(st.locked);
         document.body?.classList.toggle('__tt-locked', isLocked);
+        updateLockBtnUI();
+        syncSidebarLockCollapse();
       } catch {}
     });
     es.addEventListener('command', (ev) => {
@@ -964,6 +1046,8 @@ fn build_tiktok_clean_script(base_url: &str) -> String {
         else if (d.command === 'toggleLock') {
           isLocked = Boolean(d.locked);
           document.body?.classList.toggle('__tt-locked', isLocked);
+          updateLockBtnUI();
+          syncSidebarLockCollapse();
           flash(isLocked ? '🔒 Locked' : '🔓 Unlocked');
         }
       } catch {}

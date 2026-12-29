@@ -42,6 +42,7 @@ const DEFAULT_DOOMSCROLL_CONFIG = {
   },
   autoScroll: true,
   autoScrollPictures: false,
+  autoSkipEndedLives: true,
   source: 'feed',
   collectionId: null,
   region: 'US',
@@ -1518,12 +1519,13 @@ const server = http.createServer(async (req, res) => {
   const pathname = urlObj.pathname;
 
   try {
-    // CORS preflight for TikTok browser capture script & clean TikTok PiP SSE/close/account sync
+    // CORS preflight for TikTok browser capture script & clean TikTok PiP SSE/close/command/account sync
     if (
       req.method === 'OPTIONS' &&
       (pathname === '/api/import/videos' ||
         pathname === '/api/doomscroll/events' ||
         pathname === '/api/doomscroll/close' ||
+        pathname === '/api/doomscroll/command' ||
         pathname === '/api/tiktok/account')
     ) {
       setCorsForImport(req, res);
@@ -1725,6 +1727,9 @@ const server = http.createServer(async (req, res) => {
       if (typeof body.autoScrollPictures === 'boolean') {
         cfg.autoScrollPictures = body.autoScrollPictures;
       }
+      if (typeof body.autoSkipEndedLives === 'boolean') {
+        cfg.autoSkipEndedLives = body.autoSkipEndedLives;
+      }
       if (body.source === 'feed' || body.source === 'collection' || body.source === 'tiktok-live') {
         cfg.source = body.source;
       }
@@ -1798,6 +1803,7 @@ const server = http.createServer(async (req, res) => {
     }
 
     if (req.method === 'POST' && pathname === '/api/doomscroll/command') {
+      setCorsForImport(req, res);
       const body = await readJsonBody(req);
       const command = String(body.command || '').trim();
       if (!command) return sendJson(res, 400, { error: 'Missing command' });

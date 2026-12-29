@@ -530,7 +530,7 @@
         <span data-i18n="doomEngineLabel">PiP Engine</span>
         <select id="doomEngineSelect" class="input input-sm">
           <option value="native-pip" data-i18n="doomEngineNative">Native Browser PiP (Chromium)</option>
-          <option value="tauri-rust" data-i18n="doomEngineTauri">Custom Overlay (Rust + Tauri v2)</option>
+          <option value="tauri-rust" data-i18n="doomEngineTauri">Custom Overlay (Rust + Tauri v2) (Recommended)</option>
         </select>
         <span class="field-hint" id="doomEngineHint" hidden></span>
       </label>
@@ -605,15 +605,28 @@
         </div>
       </div>
 
+      <details class="doom-collapse-box" id="doomAutoScrollGroup">
+        <summary class="doom-collapse-summary">
+          <span data-i18n="doomAutoScrollGroup">Auto-scroll settings</span>
+          <span class="doom-collapse-chevron" aria-hidden="true">▾</span>
+        </summary>
+        <div class="doom-collapse-body">
+          <label class="doom-toggle-row">
+            <input type="checkbox" id="doomAutoScrollToggle" checked>
+            <span data-i18n="doomAutoScrollLabel">Auto-scroll (advance when video ends)</span>
+          </label>
+          <label class="doom-toggle-row">
+            <input type="checkbox" id="doomAutoScrollPicturesToggle">
+            <span data-i18n="doomAutoScrollPicturesLabel">Auto scroll pictures (auto-flip photo carousels)</span>
+          </label>
+          <label class="doom-toggle-row">
+            <input type="checkbox" id="doomAutoSkipLivesToggle" checked>
+            <span data-i18n="doomAutoSkipLivesLabel">Auto-skip ended LIVE streams</span>
+          </label>
+        </div>
+      </details>
+
       <div class="doom-toggles">
-        <label class="doom-toggle-row">
-          <input type="checkbox" id="doomAutoScrollToggle" checked>
-          <span data-i18n="doomAutoScrollLabel">Auto-scroll (advance when video ends)</span>
-        </label>
-        <label class="doom-toggle-row">
-          <input type="checkbox" id="doomAutoScrollPicturesToggle">
-          <span data-i18n="doomAutoScrollPicturesLabel">Auto scroll pictures (auto-flip photo carousels)</span>
-        </label>
         <label class="doom-toggle-row">
           <input type="checkbox" id="doomLockToggle">
           <span data-i18n="doomLockLabel">Lock (Click-through: ignores all clicks &amp; dragging)</span>
@@ -625,31 +638,52 @@
         <div class="doom-hotkeys-grid">
           <div class="hotkey-row">
             <span data-i18n="hkNext">Next video</span>
-            <button type="button" class="hotkey-btn" data-hk="next">Ctrl+Alt+Down</button>
+            <div class="hotkey-actions">
+              <button type="button" class="hotkey-reset-btn" data-hk-reset="next" data-i18n-title="hkResetTitle" title="Reset to default">↺</button>
+              <button type="button" class="hotkey-btn" data-hk="next">Ctrl+Alt+Down</button>
+            </div>
           </div>
           <div class="hotkey-row">
             <span data-i18n="hkPrev">Previous video</span>
-            <button type="button" class="hotkey-btn" data-hk="prev">Ctrl+Alt+Up</button>
+            <div class="hotkey-actions">
+              <button type="button" class="hotkey-reset-btn" data-hk-reset="prev" data-i18n-title="hkResetTitle" title="Reset to default">↺</button>
+              <button type="button" class="hotkey-btn" data-hk="prev">Ctrl+Alt+Up</button>
+            </div>
           </div>
           <div class="hotkey-row">
             <span data-i18n="hkLike">Like video (saves to DoomScroll Likes)</span>
-            <button type="button" class="hotkey-btn" data-hk="like">Ctrl+Alt+K</button>
+            <div class="hotkey-actions">
+              <button type="button" class="hotkey-reset-btn" data-hk-reset="like" data-i18n-title="hkResetTitle" title="Reset to default">↺</button>
+              <button type="button" class="hotkey-btn" data-hk="like">Ctrl+Alt+K</button>
+            </div>
           </div>
           <div class="hotkey-row">
             <span data-i18n="hkLock">Lock / Unlock click-through</span>
-            <button type="button" class="hotkey-btn" data-hk="lock">Ctrl+Alt+L</button>
+            <div class="hotkey-actions">
+              <button type="button" class="hotkey-reset-btn" data-hk-reset="lock" data-i18n-title="hkResetTitle" title="Reset to default">↺</button>
+              <button type="button" class="hotkey-btn" data-hk="lock">Ctrl+Alt+L</button>
+            </div>
           </div>
           <div class="hotkey-row">
             <span data-i18n="hkPlayPause">Play / Pause</span>
-            <button type="button" class="hotkey-btn" data-hk="playPause">Ctrl+Alt+Space</button>
+            <div class="hotkey-actions">
+              <button type="button" class="hotkey-reset-btn" data-hk-reset="playPause" data-i18n-title="hkResetTitle" title="Reset to default">↺</button>
+              <button type="button" class="hotkey-btn" data-hk="playPause">Ctrl+Alt+Space</button>
+            </div>
           </div>
           <div class="hotkey-row">
             <span data-i18n="hkDragResize">Hold + LMB Move / RMB Resize / Wheel Scroll</span>
-            <button type="button" class="hotkey-btn" data-hk="dragResize">Ctrl+Alt</button>
+            <div class="hotkey-actions">
+              <button type="button" class="hotkey-reset-btn" data-hk-reset="dragResize" data-i18n-title="hkResetTitle" title="Reset to default">↺</button>
+              <button type="button" class="hotkey-btn" data-hk="dragResize">Ctrl+Alt</button>
+            </div>
           </div>
           <div class="hotkey-row">
             <span data-i18n="hkCloseAll">Close all PiP windows</span>
-            <button type="button" class="hotkey-btn" data-hk="closeAll">Ctrl+Alt+X</button>
+            <div class="hotkey-actions">
+              <button type="button" class="hotkey-reset-btn" data-hk-reset="closeAll" data-i18n-title="hkResetTitle" title="Reset to default">↺</button>
+              <button type="button" class="hotkey-btn" data-hk="closeAll">Ctrl+Alt+X</button>
+            </div>
           </div>
         </div>
         <p class="field-hint" data-i18n="doomHotkeysHint">Click any bind button and press a key combination (e.g. Ctrl+Alt+L or F8). Press Esc to cancel.</p>

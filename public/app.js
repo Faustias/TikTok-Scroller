@@ -35,7 +35,7 @@
       doomSourceLabel: 'Video source',
       doomEngineLabel: 'PiP Engine',
       doomEngineNative: 'Native Browser PiP (Chromium)',
-      doomEngineTauri: 'Custom Overlay (Rust + Tauri v2)',
+      doomEngineTauri: 'Custom Overlay (Rust + Tauri v2) (Recommended)',
       doomTauriReady: 'Rust + Tauri v2 binary found and ready!',
       doomTauriMissing: 'Not built yet: run pip-tauri/Build-TauriPiP.bat or download tt-doomscroll-pip.exe from GitHub Actions and place it in pip-tauri/.',
       doomSourceFeed: 'TikTok Feed (No login)',
@@ -57,8 +57,11 @@
       doomDynIdleLabel: 'Not hovered opacity',
       doomDynInLockLabel: 'Enable in Lock mode',
       doomDynInUnlockedLabel: 'Enable in Unlocked mode',
+      doomAutoScrollGroup: 'Auto-scroll settings',
       doomAutoScrollLabel: 'Auto-scroll (advance when video ends)',
       doomAutoScrollPicturesLabel: 'Auto scroll pictures (auto-flip photo carousels)',
+      doomAutoSkipLivesLabel: 'Auto-skip ended LIVE streams',
+      hkResetTitle: 'Reset to default',
       doomCollectionLabel: 'Collection to play',
       doomLockLabel: 'Lock (Click-through: ignores all clicks & dragging)',
       doomHotkeysTitle: 'Global Hotkeys (work in games & while Locked)',
@@ -245,7 +248,7 @@
       doomSourceLabel: 'Источник видео',
       doomEngineLabel: 'Движок PiP',
       doomEngineNative: 'Нативный PiP браузера (Chromium)',
-      doomEngineTauri: 'Кастомный оверлей (Rust + Tauri v2)',
+      doomEngineTauri: 'Кастомный оверлей (Rust + Tauri v2) (Recommended)',
       doomTauriReady: 'Бинарник Rust + Tauri v2 найден и готов к запуску!',
       doomTauriMissing: 'Ещё не собран: запустите pip-tauri/Build-TauriPiP.bat или скачайте tt-doomscroll-pip.exe из GitHub Actions и положите в папку pip-tauri/.',
       doomSourceFeed: 'Лента TikTok (без входа)',
@@ -267,8 +270,11 @@
       doomDynIdleLabel: 'Прозрачность без наведения',
       doomDynInLockLabel: 'Включить в режиме Lock',
       doomDynInUnlockedLabel: 'Включить в режиме Unlocked',
+      doomAutoScrollGroup: 'Настройки автоскролла',
       doomAutoScrollLabel: 'Автоскролл (следующее видео по окончании)',
       doomAutoScrollPicturesLabel: 'Auto scroll pictures (автопролистывание картинок)',
+      doomAutoSkipLivesLabel: 'Автоскип завершенных стримов (LIVE)',
+      hkResetTitle: 'Сбросить по умолчанию',
       doomCollectionLabel: 'Коллекция для просмотра',
       doomLockLabel: 'Lock (сквозь клики: не выделяется и не перетаскивается)',
       doomHotkeysTitle: 'Глобальные бинды (работают в играх и в режиме Lock)',
@@ -636,6 +642,7 @@
     doomDynInUnlockedToggle: document.getElementById('doomDynInUnlockedToggle'),
     doomAutoScrollToggle: document.getElementById('doomAutoScrollToggle'),
     doomAutoScrollPicturesToggle: document.getElementById('doomAutoScrollPicturesToggle'),
+    doomAutoSkipLivesToggle: document.getElementById('doomAutoSkipLivesToggle'),
     doomLockToggle: document.getElementById('doomLockToggle'),
     tiktokAccountStatus: document.getElementById('tiktokAccountStatus'),
     tiktokLoginBtn: document.getElementById('tiktokLoginBtn'),
@@ -2624,6 +2631,7 @@
 
     if (el.doomAutoScrollToggle) el.doomAutoScrollToggle.checked = Boolean(cfg.autoScroll);
     if (el.doomAutoScrollPicturesToggle) el.doomAutoScrollPicturesToggle.checked = Boolean(cfg.autoScrollPictures);
+    if (el.doomAutoSkipLivesToggle) el.doomAutoSkipLivesToggle.checked = cfg.autoSkipEndedLives !== false;
     if (el.doomLockToggle) el.doomLockToggle.checked = Boolean(st.locked);
 
     const hks = cfg.hotkeys || {};
@@ -3098,28 +3106,54 @@
     });
   }
 
+  if (el.doomAutoSkipLivesToggle) {
+    el.doomAutoSkipLivesToggle.addEventListener('change', () => {
+      patchDoomConfig({ autoSkipEndedLives: el.doomAutoSkipLivesToggle.checked });
+    });
+  }
+
   if (el.doomLockToggle) {
     el.doomLockToggle.addEventListener('change', () => {
       patchDoomConfig({ locked: el.doomLockToggle.checked });
     });
   }
 
-  // Interactive Global Hotkey Recorder
+  const DEFAULT_DOOM_HOTKEYS = {
+    next: 'Ctrl+Alt+Down',
+    prev: 'Ctrl+Alt+Up',
+    like: 'Ctrl+Alt+K',
+    lock: 'Ctrl+Alt+L',
+    playPause: 'Ctrl+Alt+Space',
+    dragResize: 'Ctrl+Alt',
+    closeAll: 'Ctrl+Alt+X',
+  };
+
+  // Interactive Global Hotkey Recorder (uses physical e.code so Russian/any keyboard layout works!)
   function keyEventToCombo(e) {
-    const key = e.key;
-    if (['Control', 'Alt', 'Shift', 'Meta'].includes(key)) return null;
+    const code = e.code || '';
+    if (['ControlLeft', 'ControlRight', 'AltLeft', 'AltRight', 'ShiftLeft', 'ShiftRight', 'MetaLeft', 'MetaRight'].includes(code)) {
+      return null;
+    }
     const parts = [];
     if (e.ctrlKey) parts.push('Ctrl');
     if (e.altKey) parts.push('Alt');
     if (e.shiftKey) parts.push('Shift');
 
     let name = '';
-    if (key === ' ') name = 'Space';
-    else if (key.startsWith('Arrow')) name = key.slice(5);
-    else if (/^F([1-9]|1[0-2])$/i.test(key)) name = key.toUpperCase();
-    else if (/^[a-z0-9]$/i.test(key)) name = key.toUpperCase();
-    else if (['Enter', 'Tab', 'Backspace', 'Delete', 'Insert', 'Home', 'End', 'PageUp', 'PageDown'].includes(key)) name = key;
-    else return null;
+    if (code === 'Space') name = 'Space';
+    else if (code.startsWith('Arrow')) name = code.slice(5);
+    else if (/^Key([A-Z])$/.test(code)) name = code.slice(3);
+    else if (/^Digit([0-9])$/.test(code)) name = code.slice(5);
+    else if (/^Numpad([0-9])$/.test(code)) name = code.slice(6);
+    else if (/^F([1-9]|1[0-2])$/.test(code)) name = code;
+    else if (['Enter', 'Tab', 'Backspace', 'Delete', 'Insert', 'Home', 'End', 'PageUp', 'PageDown'].includes(code)) name = code;
+    else {
+      // Fallback for unusual keyboards
+      const key = e.key || '';
+      if (/^F([1-9]|1[0-2])$/i.test(key)) name = key.toUpperCase();
+      else if (/^[a-z0-9]$/i.test(key)) name = key.toUpperCase();
+      else return null;
+    }
 
     // Require at least one modifier unless it's an F-key (to avoid hijacking normal typing!)
     if (parts.length === 0 && !/^F([1-9]|1[0-2])$/.test(name)) return null;
@@ -3130,59 +3164,73 @@
   if (el.doomScrollDialog) {
     let pendingModsCombo = '';
 
+    const stopRecording = () => {
+      recordingHotkeyKey = null;
+      pendingModsCombo = '';
+      for (const b of el.doomScrollDialog.querySelectorAll('.hotkey-btn')) b.classList.remove('recording');
+    };
+
     el.doomScrollDialog.addEventListener('click', (e) => {
+      const resetBtn = e.target.closest('.hotkey-reset-btn');
+      if (resetBtn && resetBtn.dataset.hkReset) {
+        const k = resetBtn.dataset.hkReset;
+        if (DEFAULT_DOOM_HOTKEYS[k]) {
+          stopRecording();
+          patchDoomConfig({ hotkeys: { [k]: DEFAULT_DOOM_HOTKEYS[k] } });
+        }
+        return;
+      }
+
       const btn = e.target.closest('.hotkey-btn');
       if (!btn || !btn.dataset.hk) return;
-      for (const b of el.doomScrollDialog.querySelectorAll('.hotkey-btn')) {
-        b.classList.remove('recording');
-      }
+      stopRecording();
       recordingHotkeyKey = btn.dataset.hk;
-      pendingModsCombo = '';
       btn.classList.add('recording');
       btn.textContent = t('hkPressKeys');
     });
 
-    el.doomScrollDialog.addEventListener('keydown', (e) => {
-      if (!recordingHotkeyKey) return;
+    // Capture on window so Alt/Ctrl browser menus & Russian layout never break recording
+    window.addEventListener('keydown', (e) => {
+      if (!recordingHotkeyKey || !el.doomScrollDialog.open) return;
       e.preventDefault();
       e.stopPropagation();
-      if (e.key === 'Escape') {
-        recordingHotkeyKey = null;
-        pendingModsCombo = '';
-        for (const b of el.doomScrollDialog.querySelectorAll('.hotkey-btn')) b.classList.remove('recording');
+      e.stopImmediatePropagation();
+
+      if (e.code === 'Escape' || e.key === 'Escape') {
+        stopRecording();
         renderDoomState(doomLatestState);
         return;
       }
 
       // Allow modifier-only hold binds (e.g. Alt, Ctrl+Alt, Shift+Alt) for dragResize
-      if (recordingHotkeyKey === 'dragResize' && ['Control', 'Alt', 'Shift'].includes(e.key)) {
+      if (recordingHotkeyKey === 'dragResize' && ['ControlLeft', 'ControlRight', 'AltLeft', 'AltRight', 'ShiftLeft', 'ShiftRight'].includes(e.code)) {
         const mods = [];
         if (e.ctrlKey) mods.push('Ctrl');
         if (e.altKey) mods.push('Alt');
         if (e.shiftKey) mods.push('Shift');
         pendingModsCombo = mods.join('+');
+        const activeBtn = el.doomScrollDialog.querySelector('.hotkey-btn.recording');
+        if (activeBtn && pendingModsCombo) activeBtn.textContent = pendingModsCombo;
         return;
       }
 
       const combo = keyEventToCombo(e);
       if (!combo) return;
       const targetKey = recordingHotkeyKey;
-      recordingHotkeyKey = null;
-      pendingModsCombo = '';
-      for (const b of el.doomScrollDialog.querySelectorAll('.hotkey-btn')) b.classList.remove('recording');
+      stopRecording();
       patchDoomConfig({ hotkeys: { [targetKey]: combo } });
-    });
+    }, true);
 
-    el.doomScrollDialog.addEventListener('keyup', (e) => {
-      if (recordingHotkeyKey !== 'dragResize' || !pendingModsCombo) return;
+    window.addEventListener('keyup', (e) => {
+      if (recordingHotkeyKey !== 'dragResize' || !pendingModsCombo || !el.doomScrollDialog.open) return;
       if (!e.ctrlKey && !e.altKey && !e.shiftKey) {
+        e.preventDefault();
+        e.stopPropagation();
         const combo = pendingModsCombo;
-        recordingHotkeyKey = null;
-        pendingModsCombo = '';
-        for (const b of el.doomScrollDialog.querySelectorAll('.hotkey-btn')) b.classList.remove('recording');
+        stopRecording();
         patchDoomConfig({ hotkeys: { dragResize: combo } });
       }
-    });
+    }, true);
   }
 
   // Subscribe to DoomScroll live state & global hotkey commands
