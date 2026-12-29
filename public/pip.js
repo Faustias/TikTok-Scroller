@@ -283,14 +283,20 @@
     setTimeout(() => step(1), 600);
   });
 
-  let downX = 0;
-  let downY = 0;
+  let downScreenX = 0;
+  let downScreenY = 0;
+  let downWinX = 0;
+  let downWinY = 0;
   el.video.addEventListener('pointerdown', (e) => {
-    downX = e.clientX;
-    downY = e.clientY;
+    downScreenX = e.screenX;
+    downScreenY = e.screenY;
+    downWinX = window.screenX;
+    downWinY = window.screenY;
   });
   el.video.addEventListener('click', (e) => {
-    if (Math.abs(e.clientX - downX) >= 6 || Math.abs(e.clientY - downY) >= 6) return;
+    const movedCursor = Math.abs(e.screenX - downScreenX) >= 5 || Math.abs(e.screenY - downScreenY) >= 5;
+    const movedWindow = Math.abs(window.screenX - downWinX) >= 3 || Math.abs(window.screenY - downWinY) >= 3;
+    if (movedCursor || movedWindow) return;
     togglePlay();
   });
   el.playBtn.addEventListener('click', togglePlay);
