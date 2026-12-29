@@ -642,6 +642,21 @@
         applyLockUI(data.locked);
         flash(data.locked ? '🔒 Locked' : '🔓 Unlocked');
         break;
+      case 'jumpTo':
+        if (data.collectionId && Number.isInteger(data.index)) {
+          if (state.activeCollection?.id === data.collectionId) {
+            playAt(data.index);
+          } else {
+            state.config.source = 'collection';
+            state.config.collectionId = data.collectionId;
+            initSource().then(() => {
+              if (data.index >= 0 && data.index < state.items.length) {
+                playAt(data.index);
+              }
+            });
+          }
+        }
+        break;
       case 'close':
         window.close();
         break;

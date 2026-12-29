@@ -131,6 +131,9 @@
       railRandom: 'Random',
       commentsBtnTitle: 'Comments (C)',
       railComments: 'Comments',
+      railPip: 'PiP',
+      openInDoomTitle: 'Open current video in DoomScroll PiP',
+      openedInDoomToast: 'Opened in DoomScroll PiP',
       commentsTitle: 'Comments',
       loadMoreComments: 'Load more',
       loadingComments: 'Loading comments…',
@@ -348,6 +351,9 @@
       railRandom: 'Рандом',
       commentsBtnTitle: 'Комментарии (C)',
       railComments: 'Комм.',
+      railPip: 'PiP',
+      openInDoomTitle: 'Открыть текущее видео в DoomScroll PiP',
+      openedInDoomToast: 'Открыто в DoomScroll PiP',
       commentsTitle: 'Комментарии',
       loadMoreComments: 'Загрузить ещё',
       loadingComments: 'Загрузка комментариев…',
@@ -611,6 +617,7 @@
     commentsList: document.getElementById('commentsList'),
     commentsFooter: document.getElementById('commentsFooter'),
     loadMoreCommentsBtn: document.getElementById('loadMoreCommentsBtn'),
+    openInDoomBtn: document.getElementById('openInDoomBtn'),
     openTikTokBtn: document.getElementById('openTikTokBtn'),
 
     addCollectionDialog: document.getElementById('addCollectionDialog'),
@@ -3309,6 +3316,60 @@
   if (el.doomEngineSelect) {
     el.doomEngineSelect.addEventListener('change', () => {
       patchDoomConfig({ engine: el.doomEngineSelect.value });
+    });
+  }
+
+  if (el.openInDoomBtn) {
+    el.openInDoomBtn.addEventListener('click', async () => {
+      if (!state.activeCollection || state.currentIndex < 0) return;
+      el.openInDoomBtn.disabled = true;
+      try {
+        const colId = state.activeCollection.id;
+        const idx = state.currentIndex;
+        // Pause main player so audio doesn't overlap
+        if (!el.videoPlayer.paused) el.videoPlayer.pause();
+        if (el.photoAudio && !el.photoAudio.paused) el.photoAudio.pause();
+
+        // Save exact current index on server so PiP opens on this exact video
+        await apiFetch(`/api/collections/${encodeURIComponent(colId)}`, {
+          method: 'PATCH',
+          body: JSON.stringify({ lastIndex: idx }),
+        });
+
+        const engine = doomLatestState?.config?.engine || el.doomEngineSelect?.value || 'tauri-rust';
+        await patchDoomConfig({ source: 'collection', collectionId: colId });
+
+        if (doomLatestState?.running) {
+          if (doomPlayer.active) {
+            doomPlayer.items = state.activeCollection.videos || [];
+            doomPlayer.collectionId = colId;
+            await doomPlayIndex(idx);
+          } else {
+            await apiFetch('/api/doomscroll/command', {
+              method: 'POST',
+              body: JSON.stringify({ command: 'jumpTo', collectionId: colId, index: idx }),
+            });
+          }
+          showToast(t('openedInDoomToast'), 2000);
+          return;
+        }
+
+        // Launch DoomScroll PiP directly on this collection & video
+        if (engine === 'tauri-rust' && doomLatestState?.tauriPipBuilt !== false) {
+          const st = await apiFetch('/api/doomscroll/launch-tauri', { method: 'POST' });
+          renderDoomState(st);
+          showToast(t('openedInDoomToast'), 2200);
+        } else {
+          // Reuse existing Launch PiP flow for Native Browser PiP
+          if (el.doomSourceSelect) el.doomSourceSelect.value = 'collection';
+          populateDoomCollectionsDropdown(colId);
+          el.doomLaunchBtn?.click();
+        }
+      } catch (err) {
+        showToast(err.message, 4000);
+      } finally {
+        el.openInDoomBtn.disabled = false;
+      }
     });
   }
 

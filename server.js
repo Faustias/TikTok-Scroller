@@ -1826,14 +1826,14 @@ const server = http.createServer(async (req, res) => {
         doomState.locked = !doomState.locked;
         broadcastDoom('state', getDoomPublicState());
       }
-      if (command === 'openInApp') {
+      if (command === 'openInApp' || command === 'jumpTo') {
         broadcastDoom('command', {
-          command: 'openInApp',
+          command,
           collectionId: body.collectionId || null,
           index: Number.isInteger(body.index) ? body.index : null,
           video: body.video || null,
         });
-        return sendJson(res, 200, { ok: true, command: 'openInApp' });
+        return sendJson(res, 200, { ok: true, command });
       }
       broadcastDoom('command', { command, locked: doomState.locked });
       return sendJson(res, 200, { ok: true, command, locked: doomState.locked });
