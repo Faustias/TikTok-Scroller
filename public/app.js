@@ -1250,13 +1250,24 @@
         }
       });
     } else {
+      if (el.virtualList) {
+        el.virtualList.classList.remove('view-entering');
+        void el.virtualList.offsetWidth;
+        el.virtualList.classList.add('view-entering');
+      }
       scrollActiveRowIntoView();
     }
   }
 
   function getGridMetrics() {
     const gap = 8;
-    const availW = Math.max(260, (el.gridView?.clientWidth || 480) - 20);
+    const targetSidebarW = Math.min(
+      Math.round(window.innerWidth * 0.52),
+      Math.min(620, Math.max(440, Math.round(window.innerWidth * 0.44)))
+    );
+    const measuredW = el.gridView?.clientWidth || 0;
+    const effectiveW = Math.max(measuredW, targetSidebarW);
+    const availW = Math.max(260, effectiveW - 20);
     const cols = Math.max(2, Math.min(4, Math.floor((availW + gap) / 132)));
     const cardW = Math.floor((availW - gap * (cols - 1)) / cols);
     const cardH = Math.round(cardW * 1.48);

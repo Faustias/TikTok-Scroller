@@ -88,6 +88,7 @@ body {
   flex-direction: column;
   height: 100%;
   flex-shrink: 0;
+  transition: width 0.24s cubic-bezier(0.22, 1, 0.36, 1), max-width 0.24s cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 .sidebar.grid-expanded {
@@ -1433,6 +1434,22 @@ body.is-desktop .app-shell {
   overflow-y: auto;
   overflow-x: hidden;
   background: var(--bg-sidebar);
+  animation: viewFadeSlide 0.22s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.virtual-list.view-entering {
+  animation: viewFadeSlide 0.2s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+@keyframes viewFadeSlide {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
 }
 
 .grid-spacer {
