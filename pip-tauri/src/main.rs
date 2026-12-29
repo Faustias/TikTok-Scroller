@@ -579,6 +579,7 @@ fn build_tiktok_clean_script(base_url: &str) -> String {
         left: 50%;
         transform: translate(-50%, -50%) scale(0.9);
         z-index: 2147483647;
+        zoom: var(--tt-inv-zoom, 1);
         padding: 8px 14px;
         border-radius: 999px;
         background: rgba(12, 14, 20, 0.84);
@@ -598,6 +599,7 @@ fn build_tiktok_clean_script(base_url: &str) -> String {
         top: 8px;
         right: 8px;
         z-index: 2147483647;
+        zoom: var(--tt-inv-zoom, 1);
         padding: 3px 8px;
         border-radius: 999px;
         background: rgba(254, 44, 85, 0.82);
@@ -611,6 +613,7 @@ fn build_tiktok_clean_script(base_url: &str) -> String {
         top: 8px;
         right: 8px;
         z-index: 2147483647;
+        zoom: var(--tt-inv-zoom, 1);
         width: 26px;
         height: 26px;
         border-radius: 8px;
@@ -628,6 +631,7 @@ fn build_tiktok_clean_script(base_url: &str) -> String {
         left: 6px;
         transform: translateY(-50%);
         z-index: 2147483647;
+        zoom: var(--tt-inv-zoom, 1);
         width: 24px;
         height: 44px;
         border-radius: 8px;
@@ -655,7 +659,7 @@ fn build_tiktok_clean_script(base_url: &str) -> String {
       body.__tt-locked:not(.__tt-hold-active) #__tt-pip-sidebar-btn,
       body.__tt-locked:not(.__tt-hold-active) #__tt-pip-lock,
       body.__tt-locked:not(.__tt-hold-active) [data-tt-sidebar="1"],
-      body.__tt-locked:not(.__tt-hold-active) [data-tt-ui="1"] {
+      body.__tt-locked:not(.__tt-hold-active) [data-tt-ui="1"]:not(:has(video)) {
         opacity: 0 !important;
         pointer-events: none !important;
       }
@@ -663,7 +667,7 @@ fn build_tiktok_clean_script(base_url: &str) -> String {
         display: block !important;
         opacity: 1 !important;
       }
-      [data-tt-ui="1"] {
+      [data-tt-ui="1"]:not(:has(video)) {
         transition: opacity 0.16s ease !important;
       }
     `;
@@ -713,16 +717,25 @@ fn build_tiktok_clean_script(base_url: &str) -> String {
     document.body.append(flashEl, lockEl, closeBtn, sidebarBtn);
   };
 
+  // Scale TikTok UI proportionally so bottom bar & buttons fit even in small PiP windows
+  const applyResponsiveZoom = () => {
+    const w = window.outerWidth || document.documentElement.clientWidth || 400;
+    const z = w < 560 ? Math.max(0.42, Math.min(1, w / 560)) : 1;
+    document.documentElement.style.zoom = z.toFixed(3);
+    document.documentElement.style.setProperty('--tt-inv-zoom', (1 / z).toFixed(3));
+  };
+  window.addEventListener('resize', applyResponsiveZoom);
+
   // Dynamically tag TikTok's left sidebar & main feed container (resilient to hashed CSS class names)
   const tagTikTokLayout = () => {
     if (!document.body) return;
+    const vh = document.documentElement.clientHeight || window.innerHeight;
     const candidates = document.querySelectorAll('aside, nav, [data-e2e="nav-side-bar"], [class*="SideNav"], [class*="DivSideNav"], [class*="Sidenav"], div');
     for (const el of candidates) {
       if (el.id && el.id.startsWith('__tt-')) continue;
       if (el.getAttribute('data-tt-sidebar') === '1') continue;
       const r = el.getBoundingClientRect();
-      if (r.width >= 48 && r.width <= 120 && r.left <= 6 && r.height >= window.innerHeight * 0.55) {
-        // Confirm it looks like the nav rail (contains home/logo/search links or icons)
+      if (r.width >= 48 && r.width <= 120 && r.left <= 6 && r.height >= vh * 0.55) {
         if (el.querySelector('a[href="/foryou"], a[href="/"], [data-e2e="nav-foryou"], [data-e2e="tiktok-logo"], svg')) {
           el.setAttribute('data-tt-sidebar', '1');
         }
@@ -731,15 +744,17 @@ fn build_tiktok_clean_script(base_url: &str) -> String {
 
     const v = getActiveVideo();
     if (v) {
-      // Tag ancestors of active video so we can cleanly hide sibling UI overlays in Lock mode
+      // Never hide the video or any of its ancestors (clear stale data-tt-ui if TikTok moved <video>)
       const pathSet = new Set();
       let cur = v;
       while (cur && cur !== document.body && cur !== document.documentElement) {
         pathSet.add(cur);
+        if (cur.hasAttribute('data-tt-ui')) cur.removeAttribute('data-tt-ui');
         cur = cur.parentElement;
       }
       cur = v.parentElement;
       let depth = 0;
+      let passedSlideRoot = false;
       while (cur && cur !== document.body && cur !== document.documentElement && depth < 14) {
         const cs = getComputedStyle(cur);
         const ml = parseFloat(cs.marginLeft) || 0;
@@ -747,22 +762,29 @@ fn build_tiktok_clean_script(base_url: &str) -> String {
         if (ml >= 40 || pl >= 40 || cur.tagName === 'MAIN' || cur.id === 'main-content-homepage_hot') {
           cur.setAttribute('data-tt-main-col', '1');
         }
-        // Any direct child sibling that doesn't contain the active video is an overlay/UI element
-        for (const child of cur.children) {
-          if (
-            child !== v &&
-            !pathSet.has(child) &&
-            !(child.id && child.id.startsWith('__tt-')) &&
-            !child.querySelector?.('video')
-          ) {
-            child.setAttribute('data-tt-ui', '1');
+        // Only tag sibling UI overlays INSIDE the current video's own slide (never tag other slides!)
+        if (!passedSlideRoot && depth < 7) {
+          for (const child of cur.children) {
+            if (
+              child !== v &&
+              !pathSet.has(child) &&
+              !(child.id && child.id.startsWith('__tt-')) &&
+              child.tagName !== 'ARTICLE' &&
+              child.getAttribute('data-e2e') !== 'recommend-list-item-container' &&
+              !child.querySelector?.('video, article')
+            ) {
+              child.setAttribute('data-tt-ui', '1');
+            }
           }
+        }
+        if (cur.tagName === 'ARTICLE' || cur.getAttribute('data-e2e') === 'recommend-list-item-container') {
+          passedSlideRoot = true;
         }
         cur = cur.parentElement;
         depth++;
       }
     }
-    // Also explicitly tag known TikTok UI controls/bars in case they live outside the video ancestor chain
+    // Explicitly tag known TikTok UI controls/bars outside the video ancestor chain
     const extraUi = document.querySelectorAll(
       'header, [data-e2e="arrow-right"], [data-e2e="arrow-left"], [class*="ActionBar"], [class*="DivActionItemContainer"], [class*="DivMediaControls"], [class*="DivVideoControl"]'
     );
@@ -880,11 +902,12 @@ fn build_tiktok_clean_script(base_url: &str) -> String {
     else { v.pause(); flash('❚❚'); }
   };
 
-  // Auto-scroll + continuous layout tagging
+  // Auto-scroll + continuous layout tagging + responsive zoom
   const hookedVideos = new WeakSet();
   setInterval(() => {
     injectCss();
     ensureHud();
+    applyResponsiveZoom();
     tagTikTokLayout();
     const v = getActiveVideo();
     if (!v) return;
