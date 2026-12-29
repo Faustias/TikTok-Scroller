@@ -1130,17 +1130,68 @@
   }
 
   // -------------------------------------------------------------------------
-  // Automatic Background oEmbed Enrichment (real titles + thumbnails)
+  // Automatic Background Enrichment (±20 videos outward from active video)
   // -------------------------------------------------------------------------
   let enrichTimer = null;
-  let enrichInFlight = false;
+  let enrichRunId = 0;
   const enrichRequested = new Set();
 
-  function scheduleEnrichVisible(indices) {
-    if (!state.activeCollection || !indices || indices.length === 0) return;
+  function getAroundActiveIndices(radius = 20) {
+    if (!state.activeCollection || state.filteredIndices.length === 0) return [];
+    let centerPos = state.filteredIndices.indexOf(state.currentIndex);
+    if (centerPos < 0) {
+      if (state.gridMode && el.gridView) {
+        const { cols, rowStep } = getGridMetrics();
+        centerPos = Math.max(0, Math.floor(el.gridView.scrollTop / rowStep) * cols);
+      } else if (el.virtualList) {
+        centerPos = Math.max(0, Math.floor(el.virtualList.scrollTop / ROW_HEIGHT));
+      } else {
+        centerPos = 0;
+      }
+    }
+    const total = state.filteredIndices.length;
+    const out = [];
+    const seen = new Set();
+    const pushPos = (p) => {
+      if (p < 0 || p >= total) return;
+      const origIdx = state.filteredIndices[p];
+      if (!seen.has(origIdx)) {
+        seen.add(origIdx);
+        out.push(origIdx);
+      }
+    };
+    pushPos(centerPos);
+    for (let d = 1; d <= radius; d++) {
+      pushPos(centerPos + d);
+      pushPos(centerPos - d);
+    }
+    return out;
+  }
+
+  function applyEnrichedUpdates(colId, list) {
+    if (state.activeCollection?.id !== colId || !Array.isArray(list) || list.length === 0) return;
+    for (const u of list) {
+      const v = state.activeCollection.videos[u.index];
+      if (!v) continue;
+      if (u.title) v.title = u.title;
+      if (u.description) v.description = u.description;
+      if (u.author) v.author = u.author;
+      if (u.authorName) v.authorName = u.authorName;
+      if (u.thumbnail) v.thumbnail = u.thumbnail;
+      if (u.duration != null) v.duration = u.duration;
+      if (u.viewCount != null) v.viewCount = u.viewCount;
+      if (u.likeCount != null) v.likeCount = u.likeCount;
+    }
+    renderVirtualRows();
+    if (state.gridMode) renderGridRows();
+  }
+
+  function scheduleEnrichAroundActive() {
+    if (!state.activeCollection) return;
     const colId = state.activeCollection.id;
+    const around = getAroundActiveIndices(20);
     const needed = [];
-    for (const idx of indices) {
+    for (const idx of around) {
       const v = state.activeCollection.videos[idx];
       if (!v) continue;
       const key = `${colId}:${idx}`;
@@ -1151,38 +1202,28 @@
       }
     }
     if (needed.length === 0) return;
+
     clearTimeout(enrichTimer);
+    const myRunId = ++enrichRunId;
     enrichTimer = setTimeout(async () => {
-      if (enrichInFlight || !state.activeCollection || state.activeCollection.id !== colId) return;
-      const batch = needed.slice(0, 4);
-      for (const idx of batch) enrichRequested.add(`${colId}:${idx}`);
-      enrichInFlight = true;
-      try {
-        const res = await apiFetch(`/api/collections/${encodeURIComponent(colId)}/enrich-meta`, {
-          method: 'POST',
-          body: JSON.stringify({ indices: batch }),
-        });
-        if (state.activeCollection?.id === colId && Array.isArray(res.updated) && res.updated.length > 0) {
-          for (const u of res.updated) {
-            const v = state.activeCollection.videos[u.index];
-            if (!v) continue;
-            if (u.title) v.title = u.title;
-            if (u.description) v.description = u.description;
-            if (u.author) v.author = u.author;
-            if (u.authorName) v.authorName = u.authorName;
-            if (u.thumbnail) v.thumbnail = u.thumbnail;
-            if (u.duration != null) v.duration = u.duration;
-            if (u.viewCount != null) v.viewCount = u.viewCount;
-            if (u.likeCount != null) v.likeCount = u.likeCount;
-          }
-          renderVirtualRows();
-          if (state.gridMode) renderGridRows();
-        }
-      } catch {}
-      finally {
-        enrichInFlight = false;
+      for (let offset = 0; offset < needed.length; offset += 4) {
+        if (myRunId !== enrichRunId || state.activeCollection?.id !== colId) return;
+        const chunk = needed.slice(offset, offset + 4);
+        for (const idx of chunk) enrichRequested.add(`${colId}:${idx}`);
+        try {
+          const res = await apiFetch(`/api/collections/${encodeURIComponent(colId)}/enrich-meta`, {
+            method: 'POST',
+            body: JSON.stringify({ indices: chunk }),
+          });
+          if (myRunId !== enrichRunId || state.activeCollection?.id !== colId) return;
+          applyEnrichedUpdates(colId, res.updated);
+        } catch {}
       }
-    }, 350);
+    }, 400);
+  }
+
+  function scheduleEnrichVisible() {
+    scheduleEnrichAroundActive();
   }
 
   // -------------------------------------------------------------------------
@@ -1320,24 +1361,16 @@
     el.refreshThumbsBtn.addEventListener('click', async () => {
       if (!state.activeCollection || state.filteredIndices.length === 0) return;
       const colId = state.activeCollection.id;
+      const myRunId = ++enrichRunId;
       el.refreshThumbsBtn.disabled = true;
       showToast(t('refreshingThumbs'), 2500);
 
-      let startPos = 0;
-      const totalCount = 16;
-      if (state.gridMode && el.gridView) {
-        const { cols, rowStep } = getGridMetrics();
-        const startRow = Math.max(0, Math.floor(el.gridView.scrollTop / rowStep));
-        startPos = startRow * cols;
-      } else if (el.virtualList) {
-        startPos = Math.max(0, Math.floor(el.virtualList.scrollTop / ROW_HEIGHT));
-      }
-      const allBatch = state.filteredIndices.slice(startPos, startPos + totalCount);
+      // Force-refresh 20 videos before + active + 20 videos after, radiating outward from active video
+      const allBatch = getAroundActiveIndices(20);
       let totalLoaded = 0;
       try {
-        // Load in small progressive chunks of 4 so thumbnails & titles appear live on screen
         for (let offset = 0; offset < allBatch.length; offset += 4) {
-          if (state.activeCollection?.id !== colId) break;
+          if (myRunId !== enrichRunId || state.activeCollection?.id !== colId) break;
           const chunk = allBatch.slice(offset, offset + 4);
           const res = await apiFetch(`/api/collections/${encodeURIComponent(colId)}/enrich-meta`, {
             method: 'POST',
@@ -1345,22 +1378,7 @@
           });
           const list = Array.isArray(res.updated) ? res.updated : [];
           totalLoaded += list.length;
-          if (state.activeCollection?.id === colId && list.length > 0) {
-            for (const u of list) {
-              const v = state.activeCollection.videos[u.index];
-              if (!v) continue;
-              if (u.title) v.title = u.title;
-              if (u.description) v.description = u.description;
-              if (u.author) v.author = u.author;
-              if (u.authorName) v.authorName = u.authorName;
-              if (u.thumbnail) v.thumbnail = u.thumbnail;
-              if (u.duration != null) v.duration = u.duration;
-              if (u.viewCount != null) v.viewCount = u.viewCount;
-              if (u.likeCount != null) v.likeCount = u.likeCount;
-            }
-            renderVirtualRows();
-            if (state.gridMode) renderGridRows();
-          }
+          applyEnrichedUpdates(colId, list);
         }
         showToast(t('refreshedThumbs', { n: totalLoaded }), 2800);
       } catch (err) {
