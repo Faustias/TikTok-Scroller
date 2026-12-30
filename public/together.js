@@ -561,10 +561,12 @@
 
       if (msg.sig) {
         if (msg.sig === 'announce') {
-          // Deterministic initiator avoids WebRTC glare
+          // Deterministic initiator avoids WebRTC glare; reply with targeted announce if the other peer should initiate
           const initiator = this.peerId > msg.from;
           if (initiator) {
             await this._ensurePeerConnection(msg.from, true);
+          } else if (!msg.reply) {
+            this._sendSignal({ sig: 'announce', from: this.peerId, to: msg.from, reply: true });
           }
           return;
         }
@@ -1229,6 +1231,16 @@
         break;
       }
 
+      case 'request_step': {
+        if (!state.isHost) return;
+        const allowed = state.settings.whoCanScroll === 'everyone' || state.settings.feedSource === fromId;
+        if (!allowed) return;
+        const delta = Number(msg.delta) > 0 ? 1 : -1;
+        if (delta > 0 && playNextFromQueueIfAny()) return;
+        window.TTTogetherBridge?.stepLocalVideo?.(delta);
+        break;
+      }
+
       case 'collection_pick': {
         if (state.isHost && msg.url) {
           if (state.settings.whoCanScroll === 'everyone') {
@@ -1828,12 +1840,11 @@
     },
     onLocalVideoChanged: (video) => {
       if (!state.connected || !transport || !video || !video.url) return;
-      if (Date.now() < state.suppressLocalEventsUntil) return;
       if (!canScroll() && !isFeedController()) return;
       if (state.isHost) {
         state.syncSeq += 1;
       } else {
-        state.ignoreSyncTickUntil = Date.now() + 1800;
+        state.ignoreSyncTickUntil = Date.now() + 2200;
       }
       state.nowPlaying = video;
       state.lastKnownSync = null;
@@ -1841,6 +1852,20 @@
       if (state.isHost) {
         refreshHostCollectionSnapshot();
       }
+    },
+    requestRemoteStep: (delta) => {
+      if (!state.connected || state.isHost || !transport) return false;
+      if (!canScroll()) {
+        showToast(tt('noPermScroll'));
+        return true;
+      }
+      // If Guest is watching Host's feed/collection (not Guest's own feed), ask Host to step Host's feed!
+      if (state.settings.feedSource !== localPeerId) {
+        state.ignoreSyncTickUntil = Date.now() + 2200;
+        transport.send({ type: 'request_step', delta: delta > 0 ? 1 : -1 }, state.hostId || null);
+        return true;
+      }
+      return false;
     },
     onLocalCollectionChanged: () => {
       if (!state.connected || !state.isHost) return;
@@ -1850,15 +1875,13 @@
     },
     onLocalPlaybackChanged: ({ paused, currentTime, seek }) => {
       if (!state.connected || !transport) return;
-      if (Date.now() < state.suppressLocalEventsUntil) return;
       if (!canPause()) return;
       if (state.isHost) {
         state.syncSeq += 1;
       } else {
         // Guests NEVER bump authoritative syncSeq (prevents permanent sync_tick lockout!)
-        state.ignoreSyncTickUntil = Date.now() + 1800;
+        state.ignoreSyncTickUntil = Date.now() + 2200;
       }
-      state.suppressLocalEventsUntil = Date.now() + 500;
       state.lastKnownSync = {
         url: state.nowPlaying?.url || null,
         paused: Boolean(paused),

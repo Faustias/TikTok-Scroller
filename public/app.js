@@ -1780,8 +1780,11 @@
   }
 
   function stepVideo(delta) {
-    if (window.TTTogether?.isConnected?.() && !window.TTTogether.canLocalScroll(true)) return;
-    if (delta > 0 && window.TTTogether?.onLocalVideoEnded?.()) return;
+    if (window.TTTogether?.isConnected?.()) {
+      if (!window.TTTogether.canLocalScroll(true)) return;
+      if (window.TTTogether.requestRemoteStep?.(delta)) return;
+      if (delta > 0 && window.TTTogether.onLocalVideoEnded?.()) return;
+    }
     const col = state.activeCollection;
     if (!col || col.videos.length === 0) return;
 
@@ -4193,6 +4196,7 @@
 
   window.TTTogetherBridge = {
     showToast,
+    stepLocalVideo: (delta) => stepVideo(delta),
     getAccountName: () => {
       const txt = el.topbarAccountName?.textContent?.trim();
       return txt || '';
