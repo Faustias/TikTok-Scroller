@@ -1827,15 +1827,9 @@
     el.videoLoading.hidden = true;
     el.videoError.hidden = true;
     updatePlayIcons();
-    window.TTTogether?.onNativeMediaState?.(false, el.videoPlayer.currentTime);
   });
 
-  el.videoPlayer.addEventListener('pause', () => {
-    updatePlayIcons();
-    if (el.videoPlayer.getAttribute('src') && !el.videoPlayer.ended) {
-      window.TTTogether?.onNativeMediaState?.(true, el.videoPlayer.currentTime);
-    }
-  });
+  el.videoPlayer.addEventListener('pause', updatePlayIcons);
 
   el.videoPlayer.addEventListener('ended', () => {
     if (window.TTTogether?.onLocalVideoEnded?.()) return;
@@ -4167,13 +4161,13 @@
       el.videoPlayer.hidden = false;
       el.videoPlayer.src = data.streamUrl;
       el.videoPlayer.playbackRate = SPEEDS[state.speedIdx];
-      el.videoPlayer.loop = !state.autoNext;
+      el.videoPlayer.loop = typeof remoteVideo.loop === 'boolean' ? remoteVideo.loop : !state.autoNext;
       const onReadySnap = () => {
         el.videoPlayer.removeEventListener('canplay', onReadySnap);
         window.TTTogether?.onRemoteMediaReady?.();
       };
       el.videoPlayer.addEventListener('canplay', onReadySnap);
-      if (typeof remoteVideo.currentTime === 'number' && remoteVideo.currentTime > 0.5) {
+      if (typeof remoteVideo.currentTime === 'number' && remoteVideo.currentTime > 0.3) {
         el.videoPlayer.currentTime = remoteVideo.currentTime;
       }
       if (remoteVideo.paused) {
@@ -4182,8 +4176,13 @@
         updatePlayIcons();
       } else {
         el.videoPlayer.play().catch(() => {
-          el.videoLoading.hidden = true;
-          updatePlayIcons();
+          // If browser blocks unmuted autoplay on guest, mute & start playing so it never desyncs!
+          el.videoPlayer.muted = true;
+          updateMuteIcons();
+          el.videoPlayer.play().catch(() => {
+            el.videoLoading.hidden = true;
+            updatePlayIcons();
+          });
         });
       }
     } catch (err) {
@@ -4199,10 +4198,13 @@
       return txt || '';
     },
     getCurrentVideo: () => {
+      const isLoading = !el.videoLoading.hidden || (state.mediaMode === 'video' && el.videoPlayer.readyState < 2);
       if (state.togetherRemoteVideo && state.togetherRemoteVideo.url) {
         return {
           ...state.togetherRemoteVideo,
           paused: el.videoPlayer.paused,
+          loop: el.videoPlayer.loop,
+          loading: isLoading,
           currentTime: el.videoPlayer.currentTime || 0,
         };
       }
@@ -4217,6 +4219,8 @@
         index: state.currentIndex,
         collectionTitle: col.title || '',
         paused: el.videoPlayer.paused,
+        loop: el.videoPlayer.loop,
+        loading: isLoading,
         currentTime: el.videoPlayer.currentTime || 0,
       };
     },
@@ -4239,14 +4243,17 @@
       return { title: col.title || 'Collection', total: col.videos.length, items };
     },
     playRemoteUrl: playRemoteTogetherUrl,
-    applyRemotePlayback: ({ paused, currentTime, seek }) => {
+    applyRemotePlayback: ({ paused, loop, currentTime, seek }) => {
       const media = state.mediaMode === 'photo' ? el.photoAudio : el.videoPlayer;
       if (!media || !media.getAttribute('src')) return;
+      if (typeof loop === 'boolean' && state.mediaMode === 'video') {
+        media.loop = loop;
+      }
       if (typeof currentTime === 'number' && Number.isFinite(currentTime)) {
         const dur = media.duration;
         const clamped = Number.isFinite(dur) && dur > 0 ? Math.min(Math.max(0, currentTime), Math.max(0, dur - 0.15)) : Math.max(0, currentTime);
         const drift = Math.abs((media.currentTime || 0) - clamped);
-        if (seek || drift > 0.6) {
+        if (seek || drift > 0.35) {
           try { media.currentTime = clamped; } catch {}
         }
       }
@@ -4257,7 +4264,13 @@
         }
       } else {
         if (media.paused) {
-          media.play().catch(() => {});
+          media.play().catch(() => {
+            if (state.mediaMode === 'video') {
+              media.muted = true;
+              updateMuteIcons();
+              media.play().catch(() => {});
+            }
+          });
           flashCenter('▶');
         }
       }
