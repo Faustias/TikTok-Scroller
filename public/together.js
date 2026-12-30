@@ -301,7 +301,8 @@
     _parsePackets(buf) {
       let off = 0;
       while (off < buf.length) {
-        const type = buf[off] >> 4;
+        const headerByte = buf[off];
+        const type = headerByte >> 4;
         off += 1;
         let mult = 1;
         let remLen = 0;
@@ -334,7 +335,7 @@
           // PUBLISH
           if (body.length < 2) continue;
           const tLen = (body[0] << 8) | body[1];
-          const qos = (buf[off - remLen - 2] >> 1) & 0x03;
+          const qos = (headerByte >> 1) & 0x03;
           let pOff = 2 + tLen + (qos > 0 ? 2 : 0);
           if (pOff <= body.length) {
             const payload = this.decoder.decode(body.subarray(pOff));
@@ -1110,11 +1111,11 @@
           }
           return;
         }
-        if (typeof msg.seq === 'number' && msg.seq < state.syncSeq) return;
         if (state.isHost) {
           state.syncSeq += 1;
         } else if (typeof msg.seq === 'number') {
-          state.syncSeq = Math.max(state.syncSeq, msg.seq);
+          if (msg.seq < state.syncSeq) return;
+          state.syncSeq = msg.seq;
         }
         // Always lock exact frame on pause/resume (no drift when pausing or resuming!)
         const exactTime = typeof msg.currentTime === 'number'
@@ -1126,8 +1127,8 @@
           currentTime: exactTime,
           receivedAt: Date.now(),
         };
-        state.suppressLocalEventsUntil = Date.now() + 1000;
-        state.ignoreSyncTickUntil = Date.now() + 1400;
+        state.suppressLocalEventsUntil = Date.now() + 900;
+        state.ignoreSyncTickUntil = Date.now() + 1200;
         window.TTTogetherBridge?.applyRemotePlayback?.({
           paused: Boolean(msg.paused),
           currentTime: exactTime,
@@ -1152,9 +1153,8 @@
 
       case 'sync_tick': {
         if (state.isHost || !msg.url) return;
-        // Never let an older in-flight sync_tick overwrite a fresh local pause/play!
+        // Brief grace window after a local Guest pause/play so an in-flight tick doesn't fight it
         if (Date.now() < state.ignoreSyncTickUntil) return;
-        if (typeof msg.seq === 'number' && msg.seq < state.syncSeq) return;
         if (typeof msg.seq === 'number') state.syncSeq = msg.seq;
 
         const targetTime = typeof msg.currentTime === 'number'
@@ -1830,10 +1830,14 @@
       if (!state.connected || !transport || !video || !video.url) return;
       if (Date.now() < state.suppressLocalEventsUntil) return;
       if (!canScroll() && !isFeedController()) return;
-      state.syncSeq += 1;
+      if (state.isHost) {
+        state.syncSeq += 1;
+      } else {
+        state.ignoreSyncTickUntil = Date.now() + 1800;
+      }
       state.nowPlaying = video;
       state.lastKnownSync = null;
-      transport.send({ type: 'play_video', seq: state.syncSeq, video });
+      transport.send({ type: 'play_video', seq: state.isHost ? state.syncSeq : undefined, video });
       if (state.isHost) {
         refreshHostCollectionSnapshot();
       }
@@ -1848,9 +1852,13 @@
       if (!state.connected || !transport) return;
       if (Date.now() < state.suppressLocalEventsUntil) return;
       if (!canPause()) return;
-      state.syncSeq += 1;
-      state.ignoreSyncTickUntil = Date.now() + 2400;
-      state.suppressLocalEventsUntil = Date.now() + 600;
+      if (state.isHost) {
+        state.syncSeq += 1;
+      } else {
+        // Guests NEVER bump authoritative syncSeq (prevents permanent sync_tick lockout!)
+        state.ignoreSyncTickUntil = Date.now() + 1800;
+      }
+      state.suppressLocalEventsUntil = Date.now() + 500;
       state.lastKnownSync = {
         url: state.nowPlaying?.url || null,
         paused: Boolean(paused),
@@ -1859,7 +1867,7 @@
       };
       transport.send({
         type: 'playback',
-        seq: state.syncSeq,
+        seq: state.isHost ? state.syncSeq : undefined,
         paused: Boolean(paused),
         currentTime: typeof currentTime === 'number' ? currentTime : null,
         seek: true,
