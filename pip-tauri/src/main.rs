@@ -1638,6 +1638,33 @@ fn main() {
   // TikTok Together Live Feed Bridge (reports active For You video & executes remote pause/step)
   if (!window.__ttTogetherLiveBridge) {{
     window.__ttTogetherLiveBridge = true;
+    const feedItems = [];
+    const origFetch = window.fetch;
+    if (typeof origFetch === 'function') {{
+      window.fetch = function(...args) {{
+        const p = origFetch.apply(this, args);
+        try {{
+          const reqUrl = typeof args[0] === 'string' ? args[0] : (args[0]?.url || '');
+          if (/\/api\/(recommend|post|favorite|related)\/item_list/i.test(reqUrl)) {{
+            p.then((r) => r.clone().json()).then((j) => {{
+              const arr = j?.itemList || j?.items || [];
+              for (const it of arr) {{
+                const id = String(it?.id || it?.aweme_id || '');
+                if (/^[678]\d{{17,19}}$/.test(id)) {{
+                  feedItems.push({{
+                    id,
+                    author: String(it?.author?.uniqueId || '').toLowerCase(),
+                    desc: String(it?.desc || '').trim().slice(0, 80).toLowerCase(),
+                  }});
+                  if (feedItems.length > 200) feedItems.shift();
+                }}
+              }}
+            }}).catch(() => {{}});
+          }}
+        }} catch {{}}
+        return p;
+      }};
+    }}
     let lastUrl = '', lastPaused = null, lastPushAt = 0, lastCmdId = 0, suppressReportUntil = 0;
     const findActiveVideo = () => {{
       const vids = Array.from(document.querySelectorAll('video'));
@@ -1653,6 +1680,26 @@ fn main() {
       }}
       return best;
     }};
+    const findIdInFiber = (node) => {{
+      try {{
+        const rk = Object.keys(node).find((k) => k.startsWith('__reactFiber'));
+        if (!rk) return null;
+        let f = node[rk];
+        for (let i = 0; i < 30 && f; i++, f = f.return) {{
+          const props = f.memoizedProps;
+          if (!props || typeof props !== 'object') continue;
+          const cands = [props.item, props.videoData, props.data, props.itemStruct, props.itemInfo?.itemStruct, props];
+          for (const c of cands) {{
+            if (!c || typeof c !== 'object') continue;
+            const cid = String(c.id || c.aweme_id || c.itemId || c.video?.id || '');
+            if (/^[678]\d{{17,19}}$/.test(cid)) {{
+              return {{ id: cid, author: String(c.author?.uniqueId || c.authorName || '') }};
+            }}
+          }}
+        }}
+      }} catch {{}}
+      return null;
+    }};
     const extractInfo = (v) => {{
       const box = v ? (v.closest('[data-e2e="recommend-list-item-container"], article, [class*="DivItemContainer"]') || document) : document;
       let url = /\/(video|photo)\/\d+/i.test(location.href) ? location.href.split('?')[0] : '';
@@ -1667,28 +1714,20 @@ fn main() {
         const m = href.match(/^\/@([^/?#]+)/);
         author = m ? m[1] : (authorEl.textContent || '').trim().replace(/^@/, '');
       }}
+      const title = (box.querySelector('[data-e2e="video-desc"]')?.textContent || '').trim().slice(0, 200);
       if (!url) {{
         let vidId = '';
         const idRe = /(?:^|[^\d])([678]\d{{17,19}})(?:[^\d]|$)/;
+        const fromFiber = (v && findIdInFiber(v)) || (box !== document && findIdInFiber(box));
+        if (fromFiber && fromFiber.id) {{
+          vidId = fromFiber.id;
+          if (!author && fromFiber.author) author = fromFiber.author;
+        }}
         let cur = v;
         for (let i = 0; i < 16 && cur && !vidId; i++) {{
           const idAttr = (cur.id || '') + ' ' + (cur.getAttribute?.('data-e2e-vid') || '') + ' ' + (cur.getAttribute?.('data-item-id') || '');
           const m = idAttr.match(idRe);
           if (m) vidId = m[1];
-          if (!vidId) {{
-            try {{
-              const rk = Object.keys(cur).find((k) => k.startsWith('__reactProps') || k.startsWith('__reactFiber'));
-              if (rk) {{
-                const obj = cur[rk]?.memoizedProps || cur[rk];
-                const cand = obj?.item || obj?.videoData || obj?.data || obj?.itemInfo?.itemStruct || obj;
-                const cid = String(cand?.id || cand?.aweme_id || cand?.video?.id || '');
-                if (/^[678]\d{{17,19}}$/.test(cid)) {{
-                  vidId = cid;
-                  if (!author && cand?.author?.uniqueId) author = String(cand.author.uniqueId);
-                }}
-              }}
-            }} catch {{}}
-          }}
           cur = cur.parentElement;
         }}
         if (!vidId) {{
@@ -1696,9 +1735,14 @@ fn main() {
           const m = (xg?.id || '').match(idRe);
           if (m) vidId = m[1];
         }}
+        if (!vidId && feedItems.length > 0 && (author || title)) {{
+          const aLow = author.toLowerCase();
+          const tLow = title.slice(0, 40).toLowerCase();
+          const hit = feedItems.find((it) => (aLow && it.author === aLow && (!tLow || it.desc.includes(tLow.slice(0, 18)))) || (tLow.length > 12 && it.desc.includes(tLow)));
+          if (hit) vidId = hit.id;
+        }}
         if (vidId) url = `https://www.tiktok.com/@${{author || 'i'}}/video/${{vidId}}`;
       }}
-      const title = (box.querySelector('[data-e2e="video-desc"]')?.textContent || '').trim().slice(0, 200);
       return {{ url, author, title }};
     }};
     setInterval(() => {{
