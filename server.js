@@ -2538,6 +2538,50 @@ const server = http.createServer(async (req, res) => {
       }
     }
 
+    // TikTok.com For You (Account) <-> TikTok Together live sync bridge
+    if (pathname === '/api/together/tiktok-live-state' && req.method === 'POST') {
+      const body = await readJsonBody(req);
+      if (body && typeof body.url === 'string' && /^https?:\/\//i.test(body.url)) {
+        togetherLiveState = {
+          url: body.url,
+          title: typeof body.title === 'string' ? body.title.slice(0, 240) : '',
+          author: typeof body.author === 'string' ? body.author.replace(/^@/, '').slice(0, 80) : '',
+          paused: Boolean(body.paused),
+          currentTime: typeof body.currentTime === 'number' && Number.isFinite(body.currentTime) ? body.currentTime : 0,
+          updatedAt: Date.now(),
+        };
+        broadcastDoomEvent('together-live', togetherLiveState);
+      }
+      return sendJson(res, 200, { ok: true });
+    }
+
+    if (pathname === '/api/together/tiktok-live-cmd') {
+      if (req.method === 'POST') {
+        const body = await readJsonBody(req);
+        if (body && typeof body.cmd === 'string') {
+          togetherLiveCmdSeq += 1;
+          togetherLiveCmdQueue.push({
+            id: togetherLiveCmdSeq,
+            cmd: body.cmd,
+            paused: body.paused,
+            currentTime: body.currentTime,
+            seek: Boolean(body.seek),
+            delta: Number(body.delta) || 0,
+            ts: Date.now(),
+          });
+          if (togetherLiveCmdQueue.length > 16) {
+            togetherLiveCmdQueue.splice(0, togetherLiveCmdQueue.length - 16);
+          }
+        }
+        return sendJson(res, 200, { ok: true, id: togetherLiveCmdSeq });
+      }
+      if (req.method === 'GET') {
+        const since = Number(urlObj.searchParams.get('since')) || 0;
+        const cmds = togetherLiveCmdQueue.filter((c) => c.id > since && Date.now() - c.ts < 8000);
+        return sendJson(res, 200, { latestId: togetherLiveCmdSeq, commands: cmds });
+      }
+    }
+
     // Proxy thumbnail images cleanly (avoids TikTok Referer blocks)
     if (req.method === 'GET' && pathname === '/api/thumb') {
       const target = urlObj.searchParams.get('url');
@@ -2570,6 +2614,9 @@ const server = http.createServer(async (req, res) => {
 // ---------------------------------------------------------------------------
 // Optional On-Demand Zero-Dependency RFC 6455 WebSocket Relay (LAN / Radmin)
 // ---------------------------------------------------------------------------
+let togetherLiveState = null;
+let togetherLiveCmdSeq = 0;
+const togetherLiveCmdQueue = [];
 const LAN_RELAY_PORT = 47833;
 let lanRelayServer = null;
 const lanRooms = new Map(); // roomCode -> Set<net.Socket>

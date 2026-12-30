@@ -1634,6 +1634,110 @@ fn main() {
   }} else {{
     setTimeout(runPendingSync, 400);
   }}
+
+  // TikTok Together Live Feed Bridge (reports active For You video & executes remote pause/step)
+  if (!window.__ttTogetherLiveBridge) {{
+    window.__ttTogetherLiveBridge = true;
+    let lastUrl = '', lastPaused = null, lastPushAt = 0, lastCmdId = 0, suppressReportUntil = 0;
+    const findActiveVideo = () => {{
+      const vids = Array.from(document.querySelectorAll('video'));
+      let best = null, bestScore = -1e9;
+      const midY = window.innerHeight / 2;
+      for (const v of vids) {{
+        const r = v.getBoundingClientRect();
+        if (r.height < 80 || r.width < 80) continue;
+        if (r.bottom < window.innerHeight * 0.15 || r.top > window.innerHeight * 0.85) continue;
+        const dist = Math.abs((r.top + r.bottom) / 2 - midY);
+        const score = (v.paused ? 0 : 400) - dist;
+        if (score > bestScore) {{ bestScore = score; best = v; }}
+      }}
+      return best;
+    }};
+    const extractInfo = (v) => {{
+      const box = v ? (v.closest('[data-e2e="recommend-list-item-container"], article, [class*="DivItemContainer"]') || document) : document;
+      let url = /\/(video|photo)\/\d+/i.test(location.href) ? location.href.split('?')[0] : '';
+      if (!url) {{
+        const a = box.querySelector('a[href*="/video/"], a[href*="/photo/"]');
+        if (a && a.href) url = a.href.split('?')[0];
+      }}
+      let author = '';
+      const authorEl = box.querySelector('[data-e2e="video-author-uniqueid"], a[href^="/@"]');
+      if (authorEl) {{
+        const href = authorEl.getAttribute('href') || '';
+        const m = href.match(/^\/@([^/?#]+)/);
+        author = m ? m[1] : (authorEl.textContent || '').trim().replace(/^@/, '');
+      }}
+      if (!url) {{
+        let vidId = '';
+        let cur = v;
+        for (let i = 0; i < 8 && cur && !vidId; i++) {{
+          const idAttr = (cur.id || '') + ' ' + (cur.getAttribute?.('data-e2e-vid') || '');
+          const m = idAttr.match(/\b(7\d{{17,19}})\b/);
+          if (m) vidId = m[1];
+          cur = cur.parentElement;
+        }}
+        if (!vidId) {{
+          const xg = box.querySelector('[id*="xgwrapper"]');
+          const m = (xg?.id || '').match(/\b(7\d{{17,19}})\b/);
+          if (m) vidId = m[1];
+        }}
+        if (vidId) url = `https://www.tiktok.com/@${{author || 'i'}}/video/${{vidId}}`;
+      }}
+      const title = (box.querySelector('[data-e2e="video-desc"]')?.textContent || '').trim().slice(0, 200);
+      return {{ url, author, title }};
+    }};
+    setInterval(() => {{
+      if (document.visibilityState !== 'visible') return;
+      const v = findActiveVideo();
+      if (!v) return;
+      const info = extractInfo(v);
+      if (!info.url) return;
+      const now = Date.now();
+      const changed = info.url !== lastUrl || (now >= suppressReportUntil && Boolean(v.paused) !== lastPaused);
+      if (changed || now - lastPushAt >= 1100) {{
+        lastUrl = info.url;
+        lastPaused = Boolean(v.paused);
+        lastPushAt = now;
+        fetch(`${{BASE}}/api/together/tiktok-live-state`, {{
+          method: 'POST',
+          headers: {{ 'Content-Type': 'application/json' }},
+          body: JSON.stringify({{
+            url: info.url,
+            author: info.author,
+            title: info.title,
+            paused: Boolean(v.paused),
+            currentTime: Number.isFinite(v.currentTime) ? v.currentTime : 0,
+          }}),
+        }}).catch(() => {{}});
+      }}
+    }}, 450);
+    setInterval(() => {{
+      if (document.visibilityState !== 'visible') return;
+      fetch(`${{BASE}}/api/together/tiktok-live-cmd?since=${{lastCmdId}}`)
+        .then((r) => r.ok ? r.json() : null)
+        .then((d) => {{
+          if (!d || !Array.isArray(d.commands) || d.commands.length === 0) return;
+          lastCmdId = d.latestId || lastCmdId;
+          for (const c of d.commands) {{
+            if (c.cmd === 'playback') {{
+              const v = findActiveVideo();
+              if (!v) continue;
+              suppressReportUntil = Date.now() + 900;
+              if (typeof c.currentTime === 'number' && Number.isFinite(c.currentTime) && (c.seek || Math.abs(v.currentTime - c.currentTime) > 0.45)) {{
+                try {{ v.currentTime = c.currentTime; }} catch {{}}
+              }}
+              if (c.paused) {{ try {{ v.pause(); }} catch {{}} lastPaused = true; }}
+              else {{ try {{ v.play().catch(() => {{}}); }} catch {{}} lastPaused = false; }}
+            }} else if (c.cmd === 'step') {{
+              const key = c.delta > 0 ? 'ArrowDown' : 'ArrowUp';
+              const code = c.delta > 0 ? 40 : 38;
+              document.dispatchEvent(new KeyboardEvent('keydown', {{ key, code: key, keyCode: code, which: code, bubbles: true }}));
+            }}
+          }}
+        }})
+        .catch(() => {{}});
+    }}, 350);
+  }}
 }})();
 {1}
 "#,

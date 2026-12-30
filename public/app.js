@@ -4090,6 +4090,35 @@
         renderTikTokAccount(Boolean(d.hasSession), d.account || null);
       } catch {}
     });
+    doomEs.addEventListener('together-live', (ev) => {
+      try {
+        const d = JSON.parse(ev.data);
+        if (!d || !d.url || !state.tiktokAccountMode) return;
+        const prev = state.tiktokLiveVideo;
+        const urlChanged = !prev || prev.url !== d.url;
+        const pauseChanged = !urlChanged && prev && Boolean(prev.paused) !== Boolean(d.paused);
+        state.tiktokLiveVideo = {
+          url: d.url,
+          title: d.title || '',
+          author: d.author || '',
+          thumbnail: '',
+          paused: Boolean(d.paused),
+          loop: true,
+          loading: false,
+          currentTime: typeof d.currentTime === 'number' ? d.currentTime : 0,
+          source: 'tiktok-live',
+        };
+        if (urlChanged) {
+          window.TTTogether?.onLocalVideoChanged?.(state.tiktokLiveVideo);
+        } else if (pauseChanged && Date.now() >= (state.tiktokLiveRemoteUntil || 0)) {
+          window.TTTogether?.onLocalPlaybackChanged?.({
+            paused: Boolean(d.paused),
+            currentTime: state.tiktokLiveVideo.currentTime,
+            seek: true,
+          });
+        }
+      } catch {}
+    });
     doomEs.addEventListener('command', async (ev) => {
       try {
         const data = JSON.parse(ev.data);
@@ -4214,14 +4243,32 @@
     }
   }
 
+  function sendTikTokLiveCmd(payload) {
+    state.tiktokLiveRemoteUntil = Date.now() + 1200;
+    fetch('/api/together/tiktok-live-cmd', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    }).catch(() => {});
+  }
+
   window.TTTogetherBridge = {
     showToast,
-    stepLocalVideo: (delta) => stepVideo(delta),
+    stepLocalVideo: (delta) => {
+      if (state.tiktokAccountMode) {
+        sendTikTokLiveCmd({ cmd: 'step', delta });
+        return;
+      }
+      stepVideo(delta);
+    },
     getAccountName: () => {
       const txt = el.topbarAccountName?.textContent?.trim();
       return txt || '';
     },
     getCurrentVideo: () => {
+      if (state.tiktokAccountMode && state.tiktokLiveVideo && state.tiktokLiveVideo.url) {
+        return { ...state.tiktokLiveVideo };
+      }
       const isLoading = !el.videoLoading.hidden || (state.mediaMode === 'video' && el.videoPlayer.readyState < 2);
       if (state.togetherRemoteVideo && state.togetherRemoteVideo.url) {
         return {
@@ -4268,6 +4315,14 @@
     },
     playRemoteUrl: playRemoteTogetherUrl,
     applyRemotePlayback: ({ paused, loop, currentTime, seek }) => {
+      if (state.tiktokAccountMode) {
+        sendTikTokLiveCmd({ cmd: 'playback', paused: Boolean(paused), currentTime, seek: Boolean(seek) });
+        if (state.tiktokLiveVideo) {
+          state.tiktokLiveVideo.paused = Boolean(paused);
+          if (typeof currentTime === 'number') state.tiktokLiveVideo.currentTime = currentTime;
+        }
+        return;
+      }
       const media = state.mediaMode === 'photo' ? el.photoAudio : el.videoPlayer;
       if (!media || !media.getAttribute('src')) return;
       if (typeof loop === 'boolean' && state.mediaMode === 'video') {
