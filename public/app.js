@@ -150,6 +150,19 @@
       openOriginalTitle: 'Open original on TikTok (O)',
       modalAddTitle: 'Add TikTok Collection',
       tabLink: 'Link',
+      tabAccount: 'From Account',
+      accountSyncNeedLogin: 'Sign in to your TikTok account to load Saved Videos, Likes, Reposts, or Collections directly.',
+      accountSyncSignedAs: 'Connected account: {name}',
+      accCatSavedSub: 'Load or fetch new saved videos',
+      accCatLikedSub: 'Load or fetch new liked videos',
+      accCatRepostsSub: 'Load or fetch new reposts',
+      accCatColsTitle: 'My Collections',
+      accCatColsSub: 'Scan collections on your account',
+      accColsFoundHeader: 'Collections on your TikTok account:',
+      accSyncRunning: 'Syncing {cat}: found {n} videos…',
+      accSyncDoneAdded: 'Synced! Added {n} new videos.',
+      accSyncDoneUpToDate: 'Already up to date (0 new videos).',
+      accSyncNeedDesktop: 'Open TT Scroller via its desktop shortcut & sign in to TikTok to sync directly from your account.',
       tabImport: 'Import JSON / TXT',
       tabCapture: 'Reposts & Saved',
       importDesc: 'Import your official TikTok data export (Settings → Account → Download your data → JSON) to load all Saved Videos, Liked Videos, or Reposts at once - or select any .txt file with TikTok links.',
@@ -375,6 +388,19 @@
       openOriginalTitle: 'Открыть оригинал в TikTok (O)',
       modalAddTitle: 'Добавить коллекцию TikTok',
       tabLink: 'Ссылка',
+      tabAccount: 'Из аккаунта',
+      accountSyncNeedLogin: 'Войдите в аккаунт TikTok, чтобы загружать Сохраненные, Лайки, Репосты или Коллекции напрямую.',
+      accountSyncSignedAs: 'Подключен аккаунт: {name}',
+      accCatSavedSub: 'Загрузить или подгрузить новые сохраненные',
+      accCatLikedSub: 'Загрузить или подгрузить новые лайки',
+      accCatRepostsSub: 'Загрузить или подгрузить новые репосты',
+      accCatColsTitle: 'Мои коллекции',
+      accCatColsSub: 'Найти коллекции на вашем аккаунте',
+      accColsFoundHeader: 'Коллекции на вашем аккаунте TikTok:',
+      accSyncRunning: 'Синхронизация ({cat}): найдено {n} видео…',
+      accSyncDoneAdded: 'Готово! Добавлено новых видео: {n}.',
+      accSyncDoneUpToDate: 'Все актуально (новых видео нет).',
+      accSyncNeedDesktop: 'Запустите TT Scroller с ярлыка и войдите в аккаунт TikTok для прямой подгрузки.',
       tabImport: 'Импорт JSON / TXT',
       tabCapture: 'Репосты и Сохранённые',
       importDesc: 'Загрузите официальный экспорт данных TikTok (Настройки → Аккаунт → Скачать ваши данные → JSON), чтобы сразу добавить все Сохранённые видео, Лайки или Репосты - либо выберите любой .txt файл со ссылками.',
@@ -652,6 +678,14 @@
     runImportBtn: document.getElementById('runImportBtn'),
     copyCaptureScriptBtn: document.getElementById('copyCaptureScriptBtn'),
     refreshAfterCaptureBtn: document.getElementById('refreshAfterCaptureBtn'),
+    accountSyncUserLabel: document.getElementById('accountSyncUserLabel'),
+    accountSyncLoginBtn: document.getElementById('accountSyncLoginBtn'),
+    accountCatGrid: document.getElementById('accountCatGrid'),
+    accountColsBox: document.getElementById('accountColsBox'),
+    accountColsList: document.getElementById('accountColsList'),
+    accountSyncStatus: document.getElementById('accountSyncStatus'),
+    accountSyncStatusText: document.getElementById('accountSyncStatusText'),
+    accountSyncStopBtn: document.getElementById('accountSyncStopBtn'),
 
     helpDialog: document.getElementById('helpDialog'),
     doomScrollBtn: document.getElementById('doomScrollBtn'),
@@ -1999,9 +2033,58 @@
     }
   });
 
+  function detectAccountSyncCategory(col) {
+    if (!col) return null;
+    const u = String(col.url || '').toLowerCase();
+    const name = String(col.title || '').toLowerCase();
+    if (u.startsWith('import://saved') || u.startsWith('account://favorites')) return 'favorites';
+    if (u.startsWith('import://liked') || u.startsWith('account://likes')) return 'likes';
+    if (u.startsWith('import://reposts') || u.startsWith('account://reposts')) return 'reposts';
+    if (col.isManualList || u.startsWith('import://')) {
+      if (/saved|favorite|избран|сохранен/.test(name)) return 'favorites';
+      if (/liked|лайк|понравив/.test(name)) return 'likes';
+      if (/repost|репост/.test(name)) return 'reposts';
+    }
+    return null;
+  }
+
+  function startAccountCategorySync({ cat, mergeColId = '', title = '', url = '', incremental = false }) {
+    if (!window.__ttEmbeddedTikTok || typeof window.__ttWinCtrl !== 'function' || !lastTikTokAccount?.hasSession) {
+      showToast(t('accSyncNeedDesktop'), 4500);
+      return false;
+    }
+    const user = lastTikTokAccount?.account?.username || '';
+    const qs = new URLSearchParams({
+      cat,
+      user,
+      colId: mergeColId || '',
+      title: title || '',
+      url: url || '',
+      inc: incremental ? '1' : '0',
+    });
+    window.__ttWinCtrl('tiktok-sync?' + qs.toString());
+    if (el.accountSyncStatus) el.accountSyncStatus.hidden = false;
+    if (el.accountSyncStatusText) el.accountSyncStatusText.textContent = t('accSyncRunning', { cat, n: 0 });
+    if (mergeColId && el.loadBanner && el.loadBannerText) {
+      el.loadBanner.hidden = false;
+      el.loadBannerText.textContent = t('accSyncRunning', { cat, n: 0 });
+    }
+    return true;
+  }
+
   el.syncCollectionBtn.addEventListener('click', async () => {
     const col = state.activeCollection;
     if (!col) return;
+    const accCat = detectAccountSyncCategory(col);
+    if (accCat) {
+      startAccountCategorySync({
+        cat: accCat,
+        mergeColId: col.id,
+        title: col.title,
+        incremental: true,
+      });
+      return;
+    }
     try {
       const data = await apiFetch(`/api/collections/${encodeURIComponent(col.id)}/sync`, {
         method: 'POST',
@@ -3110,6 +3193,17 @@
       if (!hasSession) el.doomAlwaysTikTokAccountToggle.checked = false;
       if (el.doomAlwaysAccountRow) el.doomAlwaysAccountRow.classList.toggle('is-disabled', !hasSession);
     }
+    if (el.accountSyncUserLabel && el.accountSyncLoginBtn) {
+      el.accountSyncLoginBtn.hidden = Boolean(hasSession);
+      el.accountSyncUserLabel.textContent = hasSession
+        ? t('accountSyncSignedAs', { name: displayName || handle || 'TikTok' })
+        : t('accountSyncNeedLogin');
+    }
+    if (el.accountCatGrid) {
+      for (const btn of el.accountCatGrid.querySelectorAll('.account-cat-btn')) {
+        btn.disabled = !hasSession;
+      }
+    }
 
     if (el.topbarAccountPill) {
       if (acc) {
@@ -3803,9 +3897,109 @@
     }, true);
   }
 
+  function renderAccountCollectionsList(cols) {
+    if (!el.accountColsBox || !el.accountColsList) return;
+    const list = Array.isArray(cols) ? cols : [];
+    el.accountColsBox.hidden = list.length === 0;
+    el.accountColsList.innerHTML = '';
+    for (const c of list) {
+      const row = document.createElement('div');
+      row.className = 'account-col-row';
+      const label = document.createElement('span');
+      label.textContent = c.count != null ? `${c.name} (${c.count})` : c.name;
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'btn btn-primary btn-sm';
+      btn.textContent = t('loadBtn');
+      btn.addEventListener('click', () => {
+        if (c.url) {
+          startAccountCategorySync({ cat: 'collection-url', title: c.name, url: c.url, incremental: false });
+        }
+      });
+      row.append(label, btn);
+      el.accountColsList.appendChild(row);
+    }
+  }
+
+  if (el.accountSyncLoginBtn) {
+    el.accountSyncLoginBtn.addEventListener('click', () => el.tiktokLoginBtn?.click());
+  }
+
+  if (el.accountSyncStopBtn) {
+    el.accountSyncStopBtn.addEventListener('click', () => {
+      if (typeof window.__ttWinCtrl === 'function') window.__ttWinCtrl('tiktok-sync-stop');
+      if (el.accountSyncStatus) el.accountSyncStatus.hidden = true;
+      if (el.loadBanner) el.loadBanner.hidden = true;
+    });
+  }
+
+  if (el.accountCatGrid) {
+    el.accountCatGrid.addEventListener('click', (e) => {
+      const btn = e.target.closest('.account-cat-btn');
+      if (!btn || btn.disabled) return;
+      const cat = btn.dataset.accCat;
+      if (!cat) return;
+      const titles = {
+        favorites: t('catSaved'),
+        likes: t('catLiked'),
+        reposts: t('catReposts'),
+        collections: t('accCatColsTitle'),
+      };
+      // If user already has a matching Saved/Liked/Reposts collection, merge & prepend new videos into it!
+      const existing = cat !== 'collections'
+        ? state.collections.find((c) => detectAccountSyncCategory(c) === cat)
+        : null;
+      startAccountCategorySync({
+        cat,
+        mergeColId: existing?.id || '',
+        title: existing?.title || titles[cat] || 'TikTok',
+        incremental: Boolean(existing),
+      });
+    });
+  }
+
   // Subscribe to DoomScroll live state & global hotkey commands
   try {
     const doomEs = new EventSource('/api/doomscroll/events');
+    doomEs.addEventListener('tiktok-account-collections', (ev) => {
+      try {
+        const d = JSON.parse(ev.data);
+        renderAccountCollectionsList(d.collections || []);
+      } catch {}
+    });
+    doomEs.addEventListener('tiktok-sync', async (ev) => {
+      try {
+        const d = JSON.parse(ev.data);
+        if (d.status === 'running') {
+          const msg = t('accSyncRunning', { cat: d.category || '', n: d.scanned || 0 });
+          if (el.accountSyncStatus) el.accountSyncStatus.hidden = false;
+          if (el.accountSyncStatusText) el.accountSyncStatusText.textContent = msg;
+          if (el.loadBanner && el.loadBannerText && !el.loadBanner.hidden) el.loadBannerText.textContent = msg;
+        } else if (d.status === 'done') {
+          if (el.accountSyncStatus) el.accountSyncStatus.hidden = true;
+          if (el.loadBanner) el.loadBanner.hidden = true;
+          if (d.category === 'collections') {
+            const r = await apiFetch('/api/tiktok/account-collections').catch(() => ({ collections: [] }));
+            renderAccountCollectionsList(r.collections || []);
+            return;
+          }
+          await loadCollectionsList();
+          if (d.collectionId) {
+            if (state.activeCollection?.id === d.collectionId) {
+              await selectCollection(d.collectionId, 0);
+            } else if (!state.activeCollection) {
+              await selectCollection(d.collectionId, 0);
+            }
+          }
+          const added = Number(d.added) || 0;
+          showToast(added > 0 ? t('accSyncDoneAdded', { n: added }) : t('accSyncDoneUpToDate'), 3500);
+        } else if (d.status === 'error') {
+          if (el.accountSyncStatus) el.accountSyncStatus.hidden = true;
+          if (el.loadBanner) el.loadBanner.hidden = true;
+          showToast(d.message || 'Sync error', 4000);
+        }
+      } catch {}
+    });
     doomEs.addEventListener('state', (ev) => {
       try {
         const st = JSON.parse(ev.data);

@@ -1552,7 +1552,10 @@ const server = http.createServer(async (req, res) => {
         pathname === '/api/doomscroll/command' ||
         pathname === '/api/doomscroll/launch-tauri' ||
         pathname === '/api/doomscroll/config' ||
-        pathname === '/api/tiktok/account')
+        pathname === '/api/tiktok/account' ||
+        pathname === '/api/tiktok/account-collections' ||
+        pathname === '/api/tiktok/sync-status' ||
+        /^\/api\/collections\/[^/]+\/known-ids$/.test(pathname))
     ) {
       setCorsForImport(req, res);
       res.writeHead(204);
@@ -1584,19 +1587,30 @@ const server = http.createServer(async (req, res) => {
         return sendJson(res, 400, { error: 'No valid TikTok video URLs found.' });
       }
 
-      // Merge into existing imported collection if merge=true and title matches
-      let col = body.merge
-        ? store.collections.find((c) => c.isManualList && c.title.toLowerCase() === title.toLowerCase())
-        : null;
+      // Merge into explicit mergeColId OR existing collection by title if merge=true
+      let col = body.mergeColId
+        ? store.collections.find((c) => c.id === body.mergeColId)
+        : (body.merge
+          ? store.collections.find((c) => c.isManualList && c.title.toLowerCase() === title.toLowerCase())
+          : null);
 
       let added = 0;
       if (col) {
         const existingIds = new Set(col.videos.map((v) => v.id));
+        const fresh = [];
         for (const v of normalized) {
           if (!existingIds.has(v.id)) {
             existingIds.add(v.id);
-            col.videos.push(v);
-            added++;
+            fresh.push(v);
+          }
+        }
+        added = fresh.length;
+        if (added > 0) {
+          if (body.prepend) {
+            col.videos.unshift(...fresh);
+            if (col.lastIndex > 0) col.lastIndex += added;
+          } else {
+            col.videos.push(...fresh);
           }
         }
         col.updatedAt = Date.now();
@@ -1665,6 +1679,52 @@ const server = http.createServer(async (req, res) => {
       scheduleSave();
       broadcastDoom('tiktok-account', { hasSession: true, account: store.tiktokAccount });
       return sendJson(res, 200, { ok: true, account: store.tiktokAccount });
+    }
+
+    // Account Collections list & Sync status (reported by embedded logged-in TikTok WebView2)
+    if (req.method === 'GET' && pathname === '/api/tiktok/account-collections') {
+      return sendJson(res, 200, { ok: true, collections: store.tiktokAccountCollections || [] });
+    }
+
+    if (req.method === 'POST' && pathname === '/api/tiktok/account-collections') {
+      setCorsForImport(req, res);
+      const body = await readJsonBody(req);
+      const list = Array.isArray(body.collections) ? body.collections : [];
+      const cleaned = [];
+      const seen = new Set();
+      for (const c of list) {
+        const id = String(c.id || c.url || '').trim();
+        const name = String(c.name || '').trim();
+        if (!id || !name || seen.has(id)) continue;
+        seen.add(id);
+        cleaned.push({
+          id,
+          name,
+          count: Number.isFinite(Number(c.count)) ? Number(c.count) : null,
+          url: String(c.url || '').trim(),
+        });
+      }
+      store.tiktokAccountCollections = cleaned;
+      scheduleSave();
+      broadcastDoom('tiktok-account-collections', { collections: cleaned });
+      return sendJson(res, 200, { ok: true, collections: cleaned });
+    }
+
+    if (req.method === 'POST' && pathname === '/api/tiktok/sync-status') {
+      setCorsForImport(req, res);
+      const body = await readJsonBody(req);
+      broadcastDoom('tiktok-sync', body || {});
+      return sendJson(res, 200, { ok: true });
+    }
+
+    const knownIdsMatch = pathname.match(/^\/api\/collections\/([^/]+)\/known-ids$/);
+    if (req.method === 'GET' && knownIdsMatch) {
+      setCorsForImport(req, res);
+      const colId = decodeURIComponent(knownIdsMatch[1]);
+      const col = store.collections.find((c) => c.id === colId);
+      if (!col) return sendJson(res, 404, { error: 'Collection not found' });
+      const ids = col.videos.slice(0, 300).map((v) => v.id);
+      return sendJson(res, 200, { ok: true, ids, total: col.videos.length });
     }
 
     if (req.method === 'POST' && pathname === '/api/tiktok/login') {

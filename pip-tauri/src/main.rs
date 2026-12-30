@@ -1204,6 +1204,7 @@ fn main() {
 (() => {{
   if (window.__ttStageEmbedInit) return;
   window.__ttStageEmbedInit = true;
+  const BASE = '{0}';
   const inject = () => {{
     if (document.getElementById('__tt-embed-css')) return;
     const s = document.createElement('style');
@@ -1216,9 +1217,237 @@ fn main() {
     (document.head || document.documentElement).appendChild(s);
   }};
   setInterval(inject, 600);
+
+  // Intercept TikTok's own signed API responses for Favorites / Likes / Reposts / Collections
+  const capturedVideos = new Map();
+  const capturedCols = new Map();
+  const addVideo = (v) => {{
+    if (!v || !v.id) return;
+    const prev = capturedVideos.get(v.id) || {{}};
+    capturedVideos.set(v.id, {{ ...prev, ...v }});
+  }};
+  const parseApiItems = (data) => {{
+    const list = data?.itemList || data?.item_list || [];
+    for (const it of list) {{
+      if (!it?.id) continue;
+      const author = it.author?.uniqueId || it.author?.unique_id || '';
+      addVideo({{
+        id: String(it.id),
+        url: 'https://www.tiktok.com/@' + (author || 'user') + '/video/' + it.id,
+        author,
+        authorName: it.author?.nickname || author || '',
+        title: it.desc || '',
+        description: it.desc || '',
+        duration: it.video?.duration || null,
+        thumbnail: it.video?.cover || it.video?.originCover || '',
+        likeCount: it.stats?.diggCount ?? null,
+        viewCount: it.stats?.playCount ?? null,
+        timestamp: it.createTime || null,
+      }});
+    }}
+    const colList = data?.collectionList || data?.collection_list || [];
+    if (Array.isArray(colList) && colList.length > 0) {{
+      for (const c of colList) {{
+        const cid = String(c.collectionId || c.collection_id || c.id || '').trim();
+        const name = String(c.name || c.title || '').trim();
+        if (!cid || !name) continue;
+        capturedCols.set(cid, {{
+          id: cid,
+          name,
+          count: Number(c.total || c.videoCount || c.item_count) || null,
+          url: location.pathname.match(/\/@[^/]+/)
+            ? ('https://www.tiktok.com' + location.pathname.match(/\/@[^/]+/)[0] + '/collection/' + encodeURIComponent(name) + '-' + cid)
+            : '',
+        }});
+      }}
+      if (capturedCols.size > 0) {{
+        fetch(BASE + '/api/tiktok/account-collections', {{
+          method: 'POST',
+          headers: {{ 'Content-Type': 'application/json' }},
+          body: JSON.stringify({{ collections: Array.from(capturedCols.values()) }}),
+        }}).catch(() => {{}});
+      }}
+    }}
+  }};
+
+  const origFetch = window.fetch;
+  window.fetch = async function (...args) {{
+    const res = await origFetch.apply(this, args);
+    try {{
+      const u = String(args[0]?.url || args[0] || '');
+      if (/\/api\/(repost|user\/collect|favorite|collection|post)\/(item_list|list)/i.test(u)) {{
+        res.clone().json().then(parseApiItems).catch(() => {{}});
+      }}
+    }} catch {{}}
+    return res;
+  }};
+
+  const scanDomVideos = () => {{
+    document.querySelectorAll('a[href*="/video/"], a[href*="/photo/"]').forEach((a) => {{
+      const m = a.href.match(/\/@([^/?#]+)\/(?:video|photo)\/(\d+)/) || a.href.match(/\/(?:video|photo)\/(\d+)/);
+      if (!m) return;
+      const id = m[2] || m[1];
+      const author = m[2] ? decodeURIComponent(m[1]) : '';
+      const img = a.querySelector('img');
+      addVideo({{ id, url: a.href.split('?')[0], author, title: img?.alt || '', thumbnail: img?.src || '' }});
+    }});
+    document.querySelectorAll('a[href*="/collection/"]').forEach((a) => {{
+      const href = a.href.split('?')[0];
+      const m = href.match(/\/collection\/(.+)-(\d+)$/);
+      const cid = m ? m[2] : href;
+      const name = (a.innerText || '').trim().split(/\r?\n/)[0] || (m ? decodeURIComponent(m[1]) : 'Collection');
+      if (cid && name) capturedCols.set(cid, {{ id: cid, name, count: null, url: href }});
+    }});
+  }};
+
+  const reportStatus = (payload) => {{
+    fetch(BASE + '/api/tiktok/sync-status', {{
+      method: 'POST',
+      headers: {{ 'Content-Type': 'application/json' }},
+      body: JSON.stringify(payload),
+    }}).catch(() => {{}});
+  }};
+
+  const clickTabForCategory = (cat) => {{
+    const patterns = {{
+      favorites: [/favorites|saved|избранн|сохранен/i, '[data-e2e="favorites-tab"]'],
+      likes: [/liked|лайк|понравив/i, '[data-e2e="liked-tab"]'],
+      reposts: [/repost|репост/i, '[data-e2e="repost-tab"]'],
+      collections: [/favorites|saved|избранн|сохранен/i, '[data-e2e="favorites-tab"]'],
+    }}[cat];
+    if (!patterns) return false;
+    const direct = document.querySelector(patterns[1]);
+    if (direct) {{ direct.click(); return true; }}
+    const tabs = document.querySelectorAll('[role="tab"], p, span, button, div');
+    for (const el of tabs) {{
+      const txt = (el.textContent || '').trim();
+      if (txt.length > 0 && txt.length < 28 && patterns[0].test(txt)) {{
+        const r = el.getBoundingClientRect();
+        if (r.top > 80 && r.top < 520 && r.width > 24 && r.height > 14 && r.height < 64) {{
+          el.click();
+          return true;
+        }}
+      }}
+    }}
+    return false;
+  }};
+
+  const runPendingSync = async () => {{
+    const raw = sessionStorage.getItem('__ttSyncJob');
+    if (!raw) return;
+    let job;
+    try {{ job = JSON.parse(raw); }} catch {{ sessionStorage.removeItem('__ttSyncJob'); return; }}
+    if (!job || (Date.now() - (job.ts || 0)) > 120000) {{
+      sessionStorage.removeItem('__ttSyncJob');
+      return;
+    }}
+    const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+    reportStatus({{ status: 'running', category: job.cat, scanned: 0, message: 'Opening TikTok tab...' }});
+
+    let knownIds = new Set();
+    if (job.inc && job.mergeColId) {{
+      try {{
+        const kr = await fetch(BASE + '/api/collections/' + encodeURIComponent(job.mergeColId) + '/known-ids');
+        const kd = await kr.json();
+        if (Array.isArray(kd.ids)) knownIds = new Set(kd.ids);
+      }} catch {{}}
+    }}
+
+    await sleep(2200);
+    if (job.cat !== 'collection-url') {{
+      clickTabForCategory(job.cat);
+      await sleep(2200);
+      if (job.cat === 'collections') {{
+        // Click "Collections" sub-tab inside Favorites if present
+        for (const el of document.querySelectorAll('button, [role="tab"], span, div')) {{
+          const txt = (el.textContent || '').trim();
+          if (/^collections$|^коллекции$/i.test(txt)) {{ el.click(); break; }}
+        }}
+        await sleep(1800);
+        scanDomVideos();
+        const cols = Array.from(capturedCols.values());
+        await fetch(BASE + '/api/tiktok/account-collections', {{
+          method: 'POST',
+          headers: {{ 'Content-Type': 'application/json' }},
+          body: JSON.stringify({{ collections: cols }}),
+        }}).catch(() => {{}});
+        sessionStorage.removeItem('__ttSyncJob');
+        reportStatus({{ status: 'done', category: 'collections', scanned: cols.length, collectionsCount: cols.length }});
+        return;
+      }}
+    }}
+
+    const maxSteps = job.inc ? 8 : 16;
+    let prevCount = 0;
+    let staleSteps = 0;
+    for (let step = 0; step < maxSteps; step++) {{
+      if (!sessionStorage.getItem('__ttSyncJob')) return;
+      scanDomVideos();
+      const all = Array.from(capturedVideos.values());
+      reportStatus({{ status: 'running', category: job.cat, scanned: all.length }});
+
+      // For incremental "Fetch new videos", stop early once we hit already-saved videos
+      if (job.inc && knownIds.size > 0 && all.length > 0) {{
+        const overlap = all.filter((v) => knownIds.has(v.id)).length;
+        if (overlap >= 3) break;
+      }}
+
+      if (all.length === prevCount) {{
+        staleSteps++;
+        if (staleSteps >= 3) break;
+      }} else {{
+        staleSteps = 0;
+        prevCount = all.length;
+      }}
+      window.scrollBy(0, 950);
+      await sleep(1300);
+    }}
+
+    scanDomVideos();
+    const videos = Array.from(capturedVideos.values());
+    sessionStorage.removeItem('__ttSyncJob');
+
+    if (videos.length === 0) {{
+      reportStatus({{ status: 'error', category: job.cat, message: 'No videos found. Make sure you are signed in to TikTok.' }});
+      return;
+    }}
+
+    try {{
+      const r = await fetch(BASE + '/api/import/videos', {{
+        method: 'POST',
+        headers: {{ 'Content-Type': 'application/json' }},
+        body: JSON.stringify({{
+          title: job.title || 'TikTok Account',
+          sourceType: job.cat === 'favorites' ? 'saved' : (job.cat === 'likes' ? 'liked' : job.cat),
+          videos,
+          merge: true,
+          mergeColId: job.mergeColId || null,
+          prepend: Boolean(job.inc),
+        }}),
+      }});
+      const d = await r.json();
+      reportStatus({{
+        status: 'done',
+        category: job.cat,
+        scanned: videos.length,
+        added: d.added || 0,
+        total: d.total || videos.length,
+        collectionId: d.collection?.id || job.mergeColId || null,
+      }});
+    }} catch (err) {{
+      reportStatus({{ status: 'error', category: job.cat, message: String(err) }});
+    }}
+  }};
+
+  if (document.readyState === 'loading') {{
+    window.addEventListener('DOMContentLoaded', () => setTimeout(runPendingSync, 400));
+  }} else {{
+    setTimeout(runPendingSync, 400);
+  }}
 }})();
-{0}
+{1}
 "#,
+                    base_url,
                     build_tiktok_account_sync_script(&base_url)
                 );
                 let tt_url: tauri::Url = "https://www.tiktok.com/foryou".parse().unwrap();
@@ -1279,6 +1508,16 @@ fn main() {
                             }
                             None
                         };
+                        let parse_q_str = |path: &str, key: &str| -> Option<String> {
+                            let q = path.split('?').nth(1)?;
+                            for part in q.split('&') {
+                                let mut kv = part.splitn(2, '=');
+                                if kv.next() == Some(key) {
+                                    return Some(kv.next()?.to_string());
+                                }
+                            }
+                            None
+                        };
                         for stream in tcp.incoming().flatten() {
                             let mut s = stream;
                             let mut buf = [0u8; 512];
@@ -1318,6 +1557,20 @@ fn main() {
                                     let js = format!(
                                         "(()=>{{const u=/\\/video\\/\\d+/i.test(location.href)?location.href:'https://www.tiktok.com/foryou';document.querySelectorAll('video').forEach(v=>{{try{{v.pause();}}catch{{}}}});fetch('{0}/api/doomscroll/config',{{method:'PATCH',headers:{{'Content-Type':'application/json'}},body:JSON.stringify({{source:'tiktok-live'}})}}).then(()=>fetch('{0}/api/doomscroll/launch-tauri',{{method:'POST',headers:{{'Content-Type':'application/json'}},body:JSON.stringify({{targetUrl:u}})}})).catch(()=>{{}});}})();",
                                         base_clone
+                                    );
+                                    let _ = tt_ctrl.eval(&js);
+                                } else if path.starts_with("/tiktok-sync-stop") {
+                                    let _ = tt_ctrl.eval("sessionStorage.removeItem('__ttSyncJob');");
+                                } else if path.starts_with("/tiktok-sync") {
+                                    let cat = parse_q_str(path, "cat").unwrap_or_else(|| "favorites".to_string());
+                                    let user = parse_q_str(path, "user").unwrap_or_default();
+                                    let merge_col = parse_q_str(path, "colId").unwrap_or_default();
+                                    let title = parse_q_str(path, "title").unwrap_or_default();
+                                    let target = parse_q_str(path, "url").unwrap_or_default();
+                                    let inc = parse_q_str(path, "inc").unwrap_or_default() == "1";
+                                    let js = format!(
+                                        "(()=>{{const dec=s=>{{try{{return decodeURIComponent(s.replace(/\\+/g,' '));}}catch{{return s;}}}};const cat=dec('{0}');const user=dec('{1}').replace(/^@/,'');const colId=dec('{2}');const title=dec('{3}');const target=dec('{4}');const inc={5};const navUrl=target&&/^https?:\\/\\//i.test(target)?target:(user?'https://www.tiktok.com/@'+user:'https://www.tiktok.com/profile');sessionStorage.setItem('__ttSyncJob',JSON.stringify({{cat,mergeColId:colId||null,title,inc,ts:Date.now()}}));location.href=navUrl;}})();",
+                                        cat, user, merge_col, title, target, if inc { "true" } else { "false" }
                                     );
                                     let _ = tt_ctrl.eval(&js);
                                 }

@@ -377,6 +377,7 @@
 
     <div class="modal-tabs" role="tablist" id="addModalTabs">
       <button type="button" class="modal-tab active" role="tab" aria-selected="true" data-tab="link" data-i18n="tabLink">Link</button>
+      <button type="button" class="modal-tab" role="tab" aria-selected="false" data-tab="account" data-i18n="tabAccount">From Account</button>
       <button type="button" class="modal-tab" role="tab" aria-selected="false" data-tab="import" data-i18n="tabImport">Import JSON / TXT</button>
       <button type="button" class="modal-tab" role="tab" aria-selected="false" data-tab="capture" data-i18n="tabCapture">Reposts &amp; Saved</button>
     </div>
@@ -430,7 +431,45 @@
       </div>
     </form>
 
-    <!-- Tab 2: Import TikTok Data Export JSON / TXT -->
+    <!-- Tab 2: Load Directly from Connected TikTok Account -->
+    <div id="accountTabPanel" class="modal-body tab-panel" data-panel="account" hidden>
+      <div class="account-sync-header" id="accountSyncHeader">
+        <span id="accountSyncUserLabel" data-i18n="accountSyncNeedLogin">Sign in to your TikTok account to load Saved Videos, Likes, Reposts, or Collections directly.</span>
+        <button type="button" class="btn btn-primary btn-sm" id="accountSyncLoginBtn" data-i18n="tiktokLoginBtn">Log in to TikTok</button>
+      </div>
+
+      <div class="account-cat-grid" id="accountCatGrid">
+        <button type="button" class="account-cat-btn" data-acc-cat="favorites">
+          <span class="account-cat-title" data-i18n="catSaved">Saved Videos (Favorites)</span>
+          <span class="account-cat-sub" data-i18n="accCatSavedSub">Load or fetch new saved videos</span>
+        </button>
+        <button type="button" class="account-cat-btn" data-acc-cat="likes">
+          <span class="account-cat-title" data-i18n="catLiked">Liked Videos</span>
+          <span class="account-cat-sub" data-i18n="accCatLikedSub">Load or fetch new liked videos</span>
+        </button>
+        <button type="button" class="account-cat-btn" data-acc-cat="reposts">
+          <span class="account-cat-title" data-i18n="catReposts">Reposts</span>
+          <span class="account-cat-sub" data-i18n="accCatRepostsSub">Load or fetch new reposts</span>
+        </button>
+        <button type="button" class="account-cat-btn" data-acc-cat="collections">
+          <span class="account-cat-title" data-i18n="accCatColsTitle">My Collections</span>
+          <span class="account-cat-sub" data-i18n="accCatColsSub">Scan collections on your account</span>
+        </button>
+      </div>
+
+      <div class="account-cols-box" id="accountColsBox" hidden>
+        <div class="account-cols-header" data-i18n="accColsFoundHeader">Collections on your TikTok account:</div>
+        <div class="account-cols-list scroller" id="accountColsList"></div>
+      </div>
+
+      <div class="account-sync-status" id="accountSyncStatus" hidden>
+        <span class="spinner-xs" aria-hidden="true"></span>
+        <span id="accountSyncStatusText">Syncing…</span>
+        <button type="button" class="btn-link" id="accountSyncStopBtn" data-i18n="stop">Stop</button>
+      </div>
+    </div>
+
+    <!-- Tab 3: Import TikTok Data Export JSON / TXT -->
     <div id="importTabPanel" class="modal-body tab-panel" data-panel="import" hidden>
       <p class="field-hint" data-i18n="importDesc">
         Import your official TikTok data export (Settings → Account → Download your data → JSON) to load all Saved Videos, Liked Videos, or Reposts at once - or select any .txt file with TikTok links.
