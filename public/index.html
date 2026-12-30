@@ -143,6 +143,11 @@
             <span class="topbar-account-fallback" id="topbarAccountFallback" hidden>T</span>
             <span class="topbar-account-name" id="topbarAccountName"></span>
           </button>
+          <button type="button" class="btn btn-sm together-topbar-btn glass" id="togetherBtn" title="TikTok Together (Watch with friends)">
+            <span class="tg-live-dot" id="togetherStatusDot" hidden></span>
+            <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>
+            <span id="togetherBtnLabel">Together</span>
+          </button>
           <button type="button" class="btn btn-sm doom-topbar-btn glass" id="doomScrollBtn" data-i18n-title="doomBtnTitle" title="DoomScroll PiP Mode">
             <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="3" width="20" height="14" rx="2"/><rect x="12" y="9" width="8" height="6" rx="1" fill="currentColor" stroke="none"/></svg>
             <span data-i18n="doomBtnLabel">DoomScroll PiP</span>
@@ -240,6 +245,13 @@
 
             <!-- Center Play/Pause Flash Indicator -->
             <div class="center-indicator" id="centerIndicator" aria-hidden="true"></div>
+
+            <!-- TikTok Together: Flying Emoji Reactions Layer & Quick Reaction Pill -->
+            <div class="tg-reactions-layer" id="togetherReactionsLayer" aria-hidden="true"></div>
+            <div class="tg-stage-bar glass" id="togetherStageReactionBar" hidden>
+              <div class="tg-stage-emojis"></div>
+              <button type="button" class="tg-stage-queue-btn" id="togetherStageQueueBtn" title="Add current video to Together Queue">+ Q</button>
+            </div>
 
             <!-- Loading Overlay -->
             <div class="video-loading" id="videoLoading" hidden>
@@ -355,6 +367,140 @@
         <div class="comments-body scroller" id="commentsList"></div>
         <div class="comments-footer" id="commentsFooter" hidden>
           <button type="button" class="btn btn-secondary btn-sm" id="loadMoreCommentsBtn" data-i18n="loadMoreComments">Load more</button>
+        </div>
+      </aside>
+
+      <!-- TikTok Together Slide-In Panel (P2P / Relay Watch Party) -->
+      <aside class="together-drawer" id="togetherDrawer" aria-label="TikTok Together" hidden>
+        <div class="comments-header">
+          <div class="comments-header-title">
+            <h2 data-tg-i18n="togetherTitle">TikTok Together</h2>
+          </div>
+          <button type="button" class="icon-btn" id="closeTogetherBtn" aria-label="Close">✕</button>
+        </div>
+
+        <div class="tg-body scroller">
+          <!-- Setup / Join View -->
+          <div id="togetherSetupView" class="tg-section-stack">
+            <label class="field">
+              <span data-tg-i18n="yourName">Your nickname</span>
+              <input type="text" id="togetherNickInput" class="input input-sm" data-tg-placeholder="namePlaceholder" placeholder="Your name…">
+            </label>
+
+            <button type="button" class="btn btn-primary full-width" id="togetherCreateRoomBtn" data-tg-i18n="createRoom">Create Room</button>
+
+            <div class="tg-join-row">
+              <input type="text" id="togetherJoinCodeInput" class="input input-sm" data-tg-placeholder="roomCodePlaceholder" placeholder="Room code (e.g. TT-4829)">
+              <button type="button" class="btn btn-secondary btn-sm" id="togetherJoinRoomBtn" data-tg-i18n="joinRoom">Join</button>
+            </div>
+
+            <details class="tg-conn-details">
+              <summary data-tg-i18n="connSectionTitle">Connection Mode (P2P / Relay / LAN)</summary>
+              <div class="tg-conn-inner">
+                <select id="togetherConnModeSelect" class="input input-sm">
+                  <option value="p2p" data-tg-i18n="connModeP2P">P2P Direct + Auto Fallback (Recommended, no VPN)</option>
+                  <option value="custom" data-tg-i18n="connModeCustom">Custom Relay / Radmin VPN / LAN IP</option>
+                </select>
+                <div id="togetherCustomRelayBox" class="tg-custom-box" hidden>
+                  <input type="text" id="togetherCustomRelayInput" class="input input-sm" data-tg-placeholder="customRelayPlaceholder" placeholder="ws://26.x.x.x:47833 or wss://...">
+                  <button type="button" class="btn btn-secondary btn-sm full-width" id="togetherLanRelayBtn" data-tg-i18n="lanRelayStart">Start LAN / Radmin Relay</button>
+                  <div id="togetherLanRelayList" class="tg-lan-list" hidden></div>
+                </div>
+              </div>
+            </details>
+          </div>
+
+          <!-- Active Room View -->
+          <div id="togetherRoomView" class="tg-section-stack" hidden>
+            <div class="tg-room-header-card">
+              <div class="tg-room-code-row">
+                <span class="tg-room-code" id="togetherRoomCodeText">TT-0000</span>
+                <button type="button" class="btn btn-secondary btn-xs" id="togetherCopyCodeBtn" data-tg-i18n="copyCode">Copy</button>
+                <button type="button" class="btn btn-danger btn-xs" id="togetherLeaveRoomBtn" data-tg-i18n="leaveRoom">Leave</button>
+              </div>
+              <div class="tg-room-meta-row">
+                <span class="tg-transport-badge tg-badge-warn" id="togetherTransportBadge">Connecting…</span>
+              </div>
+            </div>
+
+            <div class="tg-tabs" id="togetherTabs">
+              <button type="button" class="tg-tab active" data-tg-tab="room" data-tg-i18n="tabRoomQueue">Room &amp; Queue</button>
+              <button type="button" class="tg-tab" data-tg-tab="collection" data-tg-i18n="tabCollection">Collection</button>
+              <button type="button" class="tg-tab" data-tg-tab="settings" data-tg-i18n="tabSettings">Host Controls</button>
+            </div>
+
+            <!-- Tab 1: Room & Shared Queue -->
+            <div id="togetherPanelRoom" class="tg-tab-panel">
+              <div class="tg-subhead">
+                <span data-tg-i18n="participants">Participants</span>
+                <span class="badge" id="togetherPeersCount">1</span>
+              </div>
+              <div class="tg-peers-list" id="togetherPeersList"></div>
+
+              <div class="tg-subhead" data-tg-i18n="reactionsLabel">Quick Reactions</div>
+              <div class="tg-reactions-row" id="togetherDrawerReactions"></div>
+
+              <div class="tg-subhead">
+                <span data-tg-i18n="queueHeading">Shared Queue</span>
+                <span class="badge" id="togetherQueueCountBadge">0</span>
+              </div>
+              <div id="togetherQueueAddBox" class="tg-queue-add-box">
+                <div class="tg-join-row">
+                  <input type="url" id="togetherQueueUrlInput" class="input input-sm" data-tg-placeholder="queueUrlPlaceholder" placeholder="Paste TikTok video URL…">
+                  <button type="button" class="btn btn-primary btn-sm" id="togetherQueueAddBtn" data-tg-i18n="queueAddBtn">+ Add</button>
+                </div>
+                <button type="button" class="btn btn-secondary btn-xs full-width" id="togetherQueueCurrentBtn" data-tg-i18n="queueCurrentBtn">+ Current video</button>
+              </div>
+              <div id="togetherQueueDisabledNote" class="tg-hint-note" hidden data-tg-i18n="queueDisabledMsg">Host disabled adding to the queue.</div>
+              <div class="tg-queue-list" id="togetherQueueList"></div>
+            </div>
+
+            <!-- Tab 2: Shared Collection Browser -->
+            <div id="togetherPanelCollection" class="tg-tab-panel" hidden>
+              <input type="search" id="togetherCollectionSearch" class="input input-sm" data-tg-placeholder="collectionSearchPlaceholder" placeholder="Search shared collection…">
+              <div class="tg-col-list" id="togetherCollectionList"></div>
+            </div>
+
+            <!-- Tab 3: Host Permissions & Visibility Controls -->
+            <div id="togetherPanelSettings" class="tg-tab-panel">
+              <label class="field">
+                <span data-tg-i18n="permScrollLabel">Who can scroll / switch videos</span>
+                <select id="tgPermScroll" class="input input-sm">
+                  <option value="host" data-tg-i18n="permHostOnly">Host only</option>
+                  <option value="everyone" data-tg-i18n="permEveryone">Everyone</option>
+                </select>
+              </label>
+
+              <label class="field">
+                <span data-tg-i18n="permPauseLabel">Who can pause / play / seek</span>
+                <select id="tgPermPause" class="input input-sm">
+                  <option value="everyone" data-tg-i18n="permEveryone">Everyone</option>
+                  <option value="host" data-tg-i18n="permHostOnly">Host only</option>
+                </select>
+              </label>
+
+              <label class="field">
+                <span data-tg-i18n="permFeedLabel">Active feed source</span>
+                <select id="tgPermFeed" class="input input-sm"></select>
+              </label>
+
+              <label class="field">
+                <span data-tg-i18n="permQueueLabel">Who can add videos to Queue</span>
+                <select id="tgPermQueue" class="input input-sm">
+                  <option value="everyone" data-tg-i18n="permEveryone">Everyone</option>
+                  <option value="host" data-tg-i18n="permHostOnly">Host only</option>
+                  <option value="off" data-tg-i18n="permDisabled">Disabled</option>
+                </select>
+              </label>
+
+              <label class="doom-toggle-row">
+                <input type="checkbox" id="tgPermBrowse" checked>
+                <span data-tg-i18n="permBrowseLabel">Allow participants to view &amp; pick from active collection</span>
+              </label>
+
+              <p class="field-hint" id="tgGuestReadOnlyHint" hidden data-tg-i18n="guestReadOnlyHint">Only the Host can change room permissions.</p>
+            </div>
+          </div>
         </div>
       </aside>
 
@@ -807,5 +953,6 @@
   <div class="toast" id="toast" role="status" aria-live="polite" hidden></div>
 
   <script src="/app.js"></script>
+  <script src="/together.js"></script>
 </body>
 </html>

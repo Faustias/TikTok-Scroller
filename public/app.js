@@ -527,6 +527,7 @@
       btn.classList.toggle('active', active);
       btn.setAttribute('aria-pressed', active ? 'true' : 'false');
     }
+    window.TTTogether?.onLanguageChanged?.();
   }
 
   // -------------------------------------------------------------------------
@@ -986,6 +987,7 @@
     if (el.desktopTbCrumb) el.desktopTbCrumb.textContent = col.title || t('defaultCollectionName');
     el.positionTotal.textContent = String(col.videos.length);
     if (state.gridMode) setGridView(true);
+    window.TTTogether?.onLocalCollectionChanged?.();
   }
 
   // -------------------------------------------------------------------------
@@ -1665,9 +1667,11 @@
   }
 
   async function playVideoAt(index, direction = 0) {
+    if (window.TTTogether?.isConnected?.() && !window.TTTogether.canLocalScroll(true)) return;
     if (state.tiktokAccountMode) exitTikTokAccountStage();
     const col = state.activeCollection;
     if (!col || index < 0 || index >= col.videos.length) return;
+    state.togetherRemoteVideo = null;
 
     const reqId = ++state.loadRequestId;
     state.currentIndex = index;
@@ -1726,6 +1730,17 @@
         renderVirtualRows();
       }
 
+      window.TTTogether?.onLocalVideoChanged?.({
+        url: video.url,
+        title: video.title || video.description || '',
+        author: video.author || '',
+        thumbnail: video.thumbnail || '',
+        index,
+        collectionTitle: col.title || '',
+        paused: false,
+        currentTime: 0,
+      });
+
       if (data.type === 'photo' && Array.isArray(data.images) && data.images.length > 0) {
         state.mediaMode = 'photo';
         state.photoImages = data.images;
@@ -1765,6 +1780,8 @@
   }
 
   function stepVideo(delta) {
+    if (window.TTTogether?.isConnected?.() && !window.TTTogether.canLocalScroll(true)) return;
+    if (delta > 0 && window.TTTogether?.onLocalVideoEnded?.()) return;
     const col = state.activeCollection;
     if (!col || col.videos.length === 0) return;
 
@@ -1815,6 +1832,7 @@
   el.videoPlayer.addEventListener('pause', updatePlayIcons);
 
   el.videoPlayer.addEventListener('ended', () => {
+    if (window.TTTogether?.onLocalVideoEnded?.()) return;
     if (state.autoNext) {
       stepVideo(1);
     }
@@ -1863,14 +1881,17 @@
   // Player Controls & Gestures (Wheel, Click, Touch, Keyboard)
   // -------------------------------------------------------------------------
   function togglePlay() {
+    if (window.TTTogether?.isConnected?.() && !window.TTTogether.canLocalPause(true)) return;
     if (state.mediaMode === 'photo') {
       if (el.photoAudio && el.photoAudio.getAttribute('src')) {
         if (el.photoAudio.paused) {
           el.photoAudio.play().catch(() => {});
           flashCenter('▶');
+          window.TTTogether?.onLocalPlaybackChanged?.({ paused: false, currentTime: el.photoAudio.currentTime, seek: false });
         } else {
           el.photoAudio.pause();
           flashCenter('❚❚');
+          window.TTTogether?.onLocalPlaybackChanged?.({ paused: true, currentTime: el.photoAudio.currentTime, seek: false });
         }
       } else if (state.photoImages.length > 1) {
         stepPhoto(1);
@@ -1881,9 +1902,11 @@
     if (el.videoPlayer.paused) {
       el.videoPlayer.play().catch(() => {});
       flashCenter('▶');
+      window.TTTogether?.onLocalPlaybackChanged?.({ paused: false, currentTime: el.videoPlayer.currentTime, seek: false });
     } else {
       el.videoPlayer.pause();
       flashCenter('❚❚');
+      window.TTTogether?.onLocalPlaybackChanged?.({ paused: true, currentTime: el.videoPlayer.currentTime, seek: false });
     }
   }
 
@@ -1916,9 +1939,14 @@
 
   el.seekSlider.addEventListener('change', () => {
     const media = state.mediaMode === 'photo' ? el.photoAudio : el.videoPlayer;
+    if (window.TTTogether?.isConnected?.() && !window.TTTogether.canLocalPause(true)) {
+      state.isSeeking = false;
+      return;
+    }
     const dur = media?.duration;
     if (Number.isFinite(dur) && dur > 0) {
       media.currentTime = (Number(el.seekSlider.value) / 1000) * dur;
+      window.TTTogether?.onLocalPlaybackChanged?.({ paused: media.paused, currentTime: media.currentTime, seek: true });
     }
     state.isSeeking = false;
   });
@@ -1946,10 +1974,12 @@
     updateMuteIcons();
   });
 
-  // Wheel one-video-at-a-time snap scrolling on the stage (ignore wheel inside comments drawer)
+  // Wheel one-video-at-a-time snap scrolling on the stage (ignore wheel inside drawers)
   el.stage.addEventListener('wheel', (e) => {
     if (el.welcomeState && !el.welcomeState.hidden) return;
     if (el.commentsDrawer && !el.commentsDrawer.hidden && el.commentsDrawer.contains(e.target)) return;
+    const tgDrawer = document.getElementById('togetherDrawer');
+    if (tgDrawer && !tgDrawer.hidden && tgDrawer.contains(e.target)) return;
     if (Math.abs(e.deltaY) < 12) return;
     e.preventDefault();
     const now = Date.now();
@@ -4074,6 +4104,153 @@
       el.imageLightboxDialog.returnValue = '';
     });
   }
+
+  // -------------------------------------------------------------------------
+  // Bridge for TikTok Together (public/together.js)
+  // -------------------------------------------------------------------------
+  async function playRemoteTogetherUrl(remoteVideo) {
+    if (!remoteVideo || !remoteVideo.url) return;
+    if (state.tiktokAccountMode) exitTikTokAccountStage();
+    const reqId = ++state.loadRequestId;
+    state.togetherRemoteVideo = remoteVideo;
+
+    el.welcomeState.hidden = true;
+    el.playerArea.hidden = false;
+    releaseCurrentVideo();
+    updateVideoMetaUI(remoteVideo);
+    showStageLoading(t('loadingVideo'));
+
+    try {
+      const data = await apiFetch(`/api/resolve-url?url=${encodeURIComponent(remoteVideo.url)}`);
+      if (reqId !== state.loadRequestId) return;
+
+      const merged = {
+        ...remoteVideo,
+        title: data.meta?.title || remoteVideo.title || '',
+        description: data.meta?.description || remoteVideo.description || '',
+        author: data.meta?.author || remoteVideo.author || '',
+        authorName: data.meta?.authorName || remoteVideo.authorName || '',
+        thumbnail: data.meta?.thumbnail || remoteVideo.thumbnail || '',
+        likeCount: data.meta?.likeCount ?? remoteVideo.likeCount,
+        viewCount: data.meta?.viewCount ?? remoteVideo.viewCount,
+      };
+      state.togetherRemoteVideo = merged;
+      updateVideoMetaUI(merged);
+
+      if (data.type === 'photo' && Array.isArray(data.images) && data.images.length > 0) {
+        state.mediaMode = 'photo';
+        state.photoImages = data.images;
+        state.photoIndex = 0;
+        el.videoPlayer.hidden = true;
+        el.photoCarousel.hidden = false;
+        el.videoLoading.hidden = true;
+        el.videoError.hidden = true;
+        if (el.playerControls) el.playerControls.hidden = !data.audioUrl;
+        showPhotoSlide(0);
+        if (data.audioUrl && el.photoAudio) {
+          el.photoAudio.volume = el.videoPlayer.volume;
+          el.photoAudio.muted = el.videoPlayer.muted;
+          el.photoAudio.src = data.audioUrl;
+          if (!remoteVideo.paused) el.photoAudio.play().catch(() => {});
+        }
+        return;
+      }
+
+      state.mediaMode = 'video';
+      el.photoCarousel.hidden = true;
+      el.videoPlayer.hidden = false;
+      el.videoPlayer.src = data.streamUrl;
+      el.videoPlayer.playbackRate = SPEEDS[state.speedIdx];
+      el.videoPlayer.loop = !state.autoNext;
+      if (typeof remoteVideo.currentTime === 'number' && remoteVideo.currentTime > 0.5) {
+        el.videoPlayer.currentTime = remoteVideo.currentTime;
+      }
+      if (remoteVideo.paused) {
+        el.videoPlayer.pause();
+        el.videoLoading.hidden = true;
+        updatePlayIcons();
+      } else {
+        el.videoPlayer.play().catch(() => {
+          el.videoLoading.hidden = true;
+          updatePlayIcons();
+        });
+      }
+    } catch (err) {
+      if (reqId !== state.loadRequestId) return;
+      showVideoError(err.message, remoteVideo.url);
+    }
+  }
+
+  window.TTTogetherBridge = {
+    showToast,
+    getAccountName: () => {
+      const txt = el.topbarAccountName?.textContent?.trim();
+      return txt || '';
+    },
+    getCurrentVideo: () => {
+      if (state.togetherRemoteVideo && state.togetherRemoteVideo.url) {
+        return {
+          ...state.togetherRemoteVideo,
+          paused: el.videoPlayer.paused,
+          currentTime: el.videoPlayer.currentTime || 0,
+        };
+      }
+      const col = state.activeCollection;
+      const v = col?.videos?.[state.currentIndex];
+      if (!v || !v.url) return null;
+      return {
+        url: v.url,
+        title: v.title || v.description || '',
+        author: v.author || '',
+        thumbnail: v.thumbnail || '',
+        index: state.currentIndex,
+        collectionTitle: col.title || '',
+        paused: el.videoPlayer.paused,
+        currentTime: el.videoPlayer.currentTime || 0,
+      };
+    },
+    getActiveCollectionSnapshot: () => {
+      const col = state.activeCollection;
+      if (!col || !Array.isArray(col.videos) || col.videos.length === 0) return null;
+      const start = Math.max(0, state.currentIndex - 60);
+      const end = Math.min(col.videos.length, start + 220);
+      const items = [];
+      for (let i = start; i < end; i++) {
+        const v = col.videos[i];
+        items.push({
+          index: i,
+          url: v.url,
+          title: v.title || v.description || `Video #${i + 1}`,
+          author: v.author || '',
+          thumbnail: v.thumbnail || '',
+        });
+      }
+      return { title: col.title || 'Collection', total: col.videos.length, items };
+    },
+    playRemoteUrl: playRemoteTogetherUrl,
+    applyRemotePlayback: ({ paused, currentTime, seek }) => {
+      const media = state.mediaMode === 'photo' ? el.photoAudio : el.videoPlayer;
+      if (!media || !media.getAttribute('src')) return;
+      if (typeof currentTime === 'number' && Number.isFinite(currentTime)) {
+        const drift = Math.abs((media.currentTime || 0) - currentTime);
+        if (seek || drift > 0.85) {
+          try { media.currentTime = currentTime; } catch {}
+        }
+      }
+      if (paused) {
+        if (!media.paused) {
+          media.pause();
+          flashCenter('❚❚');
+        }
+      } else {
+        if (media.paused) {
+          media.play().catch(() => {});
+          flashCenter('▶');
+        }
+      }
+      updatePlayIcons();
+    },
+  };
 
   // Initial Load
   applyLanguage(currentLang);

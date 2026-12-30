@@ -3,6 +3,7 @@
 const http = require('node:http');
 const https = require('node:https');
 const fs = require('node:fs');
+const os = require('node:os');
 const path = require('node:path');
 const { spawn } = require('node:child_process');
 const crypto = require('node:crypto');
@@ -2465,6 +2466,78 @@ const server = http.createServer(async (req, res) => {
       }
     }
 
+    // Resolve ANY standalone TikTok URL (used by TikTok Together queue, shared collections, and For You sync)
+    if (req.method === 'GET' && pathname === '/api/resolve-url') {
+      const targetUrl = String(urlObj.searchParams.get('url') || '').trim();
+      if (!targetUrl || !/^https?:\/\//i.test(targetUrl)) {
+        return sendJson(res, 400, { error: 'Invalid TikTok URL' });
+      }
+      const idMatch = targetUrl.match(/\/(?:video|photo)\/(\d+)/i);
+      const vidId = idMatch ? idMatch[1] : crypto.createHash('sha1').update(targetUrl).digest('hex').slice(0, 14);
+      const tempVideo = { id: vidId, url: targetUrl };
+      try {
+        const resolved = await resolveVideoStream(tempVideo, 'none', null);
+        if (resolved.type === 'photo') {
+          return sendJson(res, 200, {
+            ok: true,
+            type: 'photo',
+            images: resolved.images.map((u) => `/api/thumb?url=${encodeURIComponent(u)}`),
+            audioUrl: resolved.audioUrl
+              ? `/api/stream-url?url=${encodeURIComponent(targetUrl)}`
+              : null,
+            meta: resolved.meta,
+          });
+        }
+        return sendJson(res, 200, {
+          ok: true,
+          type: 'video',
+          streamUrl: `/api/stream-url?url=${encodeURIComponent(targetUrl)}`,
+          meta: resolved.meta,
+        });
+      } catch (err) {
+        return sendJson(res, 502, {
+          error: err.message || 'Could not resolve video stream',
+          webpageUrl: targetUrl,
+        });
+      }
+    }
+
+    // Stream ANY standalone TikTok URL with HTTP Range support
+    if (req.method === 'GET' && pathname === '/api/stream-url') {
+      const targetUrl = String(urlObj.searchParams.get('url') || '').trim();
+      if (!targetUrl || !/^https?:\/\//i.test(targetUrl)) {
+        res.writeHead(400);
+        res.end('Invalid URL');
+        return;
+      }
+      const idMatch = targetUrl.match(/\/(?:video|photo)\/(\d+)/i);
+      const vidId = idMatch ? idMatch[1] : crypto.createHash('sha1').update(targetUrl).digest('hex').slice(0, 14);
+      try {
+        const resolved = await resolveVideoStream({ id: vidId, url: targetUrl }, 'none', null);
+        return proxyUrl(resolved.url, resolved.headers, req, res);
+      } catch (err) {
+        res.writeHead(502, { 'Content-Type': 'text/plain; charset=utf-8' });
+        res.end(err.message);
+        return;
+      }
+    }
+
+    // Optional on-demand LAN / Radmin VPN WebSocket Relay for TikTok Together (port 47833)
+    if (pathname === '/api/together/lan-relay') {
+      if (req.method === 'GET') {
+        return sendJson(res, 200, getLanRelayStatus());
+      }
+      if (req.method === 'POST') {
+        const body = await readJsonBody(req);
+        if (body.enabled) {
+          await startLanRelay();
+        } else {
+          stopLanRelay();
+        }
+        return sendJson(res, 200, getLanRelayStatus());
+      }
+    }
+
     // Proxy thumbnail images cleanly (avoids TikTok Referer blocks)
     if (req.method === 'GET' && pathname === '/api/thumb') {
       const target = urlObj.searchParams.get('url');
@@ -2494,11 +2567,177 @@ const server = http.createServer(async (req, res) => {
   }
 });
 
+// ---------------------------------------------------------------------------
+// Optional On-Demand Zero-Dependency RFC 6455 WebSocket Relay (LAN / Radmin)
+// ---------------------------------------------------------------------------
+const LAN_RELAY_PORT = 47833;
+let lanRelayServer = null;
+const lanRooms = new Map(); // roomCode -> Set<net.Socket>
+
+function getLocalIpv4Addresses() {
+  const out = [];
+  const ifaces = os.networkInterfaces();
+  for (const name of Object.keys(ifaces)) {
+    for (const info of ifaces[name] || []) {
+      if (info.family === 'IPv4' && !info.internal) {
+        out.push({ name, address: info.address, wsUrl: `ws://${info.address}:${LAN_RELAY_PORT}` });
+      }
+    }
+  }
+  return out;
+}
+
+function getLanRelayStatus() {
+  return {
+    running: Boolean(lanRelayServer),
+    port: LAN_RELAY_PORT,
+    addresses: getLocalIpv4Addresses(),
+  };
+}
+
+function wsSendText(socket, text) {
+  if (!socket || socket.destroyed) return;
+  const payload = Buffer.from(text, 'utf8');
+  let header;
+  if (payload.length < 126) {
+    header = Buffer.from([0x81, payload.length]);
+  } else if (payload.length < 65536) {
+    header = Buffer.alloc(4);
+    header[0] = 0x81;
+    header[1] = 126;
+    header.writeUInt16BE(payload.length, 2);
+  } else {
+    header = Buffer.alloc(10);
+    header[0] = 0x81;
+    header[1] = 127;
+    header.writeBigUInt64BE(BigInt(payload.length), 2);
+  }
+  try {
+    socket.write(Buffer.concat([header, payload]));
+  } catch {}
+}
+
+function startLanRelay() {
+  if (lanRelayServer) return Promise.resolve();
+  return new Promise((resolve) => {
+    const srv = http.createServer((_req, res) => {
+      res.writeHead(200, { 'Content-Type': 'text/plain' });
+      res.end('TT Scroller Together LAN/Radmin WebSocket Relay');
+    });
+
+    srv.on('upgrade', (req, socket) => {
+      const key = req.headers['sec-websocket-key'];
+      if (!key) {
+        socket.destroy();
+        return;
+      }
+      const accept = crypto
+        .createHash('sha1')
+        .update(key + '258EAFA5-E914-47DA-95CA-C5AB0DC85B11')
+        .digest('base64');
+      socket.write(
+        'HTTP/1.1 101 Switching Protocols\r\n' +
+        'Upgrade: websocket\r\n' +
+        'Connection: Upgrade\r\n' +
+        `Sec-WebSocket-Accept: ${accept}\r\n\r\n`
+      );
+
+      let room = 'DEFAULT';
+      try {
+        const u = new URL(req.url || '/', `http://127.0.0.1:${LAN_RELAY_PORT}`);
+        const r = String(u.searchParams.get('room') || '').trim().toUpperCase();
+        if (r) room = r;
+      } catch {}
+
+      if (!lanRooms.has(room)) lanRooms.set(room, new Set());
+      const peers = lanRooms.get(room);
+      peers.add(socket);
+
+      let buf = Buffer.alloc(0);
+      socket.on('data', (chunk) => {
+        buf = Buffer.concat([buf, chunk]);
+        while (buf.length >= 2) {
+          const b0 = buf[0];
+          const b1 = buf[1];
+          const opcode = b0 & 0x0f;
+          const masked = (b1 & 0x80) !== 0;
+          let len = b1 & 0x7f;
+          let offset = 2;
+          if (len === 126) {
+            if (buf.length < 4) return;
+            len = buf.readUInt16BE(2);
+            offset = 4;
+          } else if (len === 127) {
+            if (buf.length < 10) return;
+            len = Number(buf.readBigUInt64BE(2));
+            offset = 10;
+          }
+          const maskLen = masked ? 4 : 0;
+          if (buf.length < offset + maskLen + len) return;
+          const mask = masked ? buf.subarray(offset, offset + 4) : null;
+          const data = Buffer.from(buf.subarray(offset + maskLen, offset + maskLen + len));
+          buf = buf.subarray(offset + maskLen + len);
+          if (mask) {
+            for (let i = 0; i < data.length; i++) data[i] ^= mask[i % 4];
+          }
+          if (opcode === 0x8) {
+            socket.end();
+            return;
+          }
+          if (opcode === 0x9) {
+            // Pong
+            try { socket.write(Buffer.from([0x8a, 0x00])); } catch {}
+            continue;
+          }
+          if (opcode === 0x1) {
+            const msg = data.toString('utf8');
+            for (const other of peers) {
+              if (other !== socket && !other.destroyed) {
+                wsSendText(other, msg);
+              }
+            }
+          }
+        }
+      });
+
+      const cleanup = () => {
+        peers.delete(socket);
+        if (peers.size === 0) lanRooms.delete(room);
+      };
+      socket.on('close', cleanup);
+      socket.on('error', cleanup);
+    });
+
+    srv.on('error', (err) => {
+      console.error('[together-lan] Relay error:', err.message);
+      lanRelayServer = null;
+      resolve();
+    });
+    srv.listen(LAN_RELAY_PORT, '0.0.0.0', () => {
+      lanRelayServer = srv;
+      resolve();
+    });
+  });
+}
+
+function stopLanRelay() {
+  if (!lanRelayServer) return;
+  for (const peers of lanRooms.values()) {
+    for (const s of peers) {
+      try { s.destroy(); } catch {}
+    }
+  }
+  lanRooms.clear();
+  try { lanRelayServer.close(); } catch {}
+  lanRelayServer = null;
+}
+
 server.listen(PORT, HOST, () => {
   console.log(`TikTok Collection Scroller running at http://${HOST}:${PORT}`);
 });
 
 process.on('SIGINT', () => {
+  stopLanRelay();
   saveStoreNow();
   for (const job of activeJobs.values()) {
     try { job.proc?.kill(); } catch {}
