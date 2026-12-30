@@ -1483,6 +1483,14 @@
     });
   }
 
+  // When hosted inside MediaSource Hub iframe (?hub=1), bridge embedded TikTok Account stage via postMessage!
+  if (new URLSearchParams(window.location.search).get('hub') === '1' && window.parent !== window) {
+    window.__ttEmbeddedTikTok = true;
+    window.__ttWinCtrl = (cmd) => {
+      window.parent.postMessage({ type: 'tt-hub-ctrl', cmd }, '*');
+    };
+  }
+
   // Custom Antigravity-style Desktop Titlebar Controls (ONLY when hosted inside TT_APP_MODE=1)
   const isDesktopMode = Boolean(window.__ttDesktop && typeof window.__ttWinCtrl === 'function');
   if (isDesktopMode && el.desktopTitlebar) {
