@@ -2539,20 +2539,25 @@ const server = http.createServer(async (req, res) => {
     }
 
     // TikTok.com For You (Account) <-> TikTok Together live sync bridge
-    if (pathname === '/api/together/tiktok-live-state' && req.method === 'POST') {
-      const body = await readJsonBody(req);
-      if (body && typeof body.url === 'string' && /^https?:\/\//i.test(body.url)) {
-        togetherLiveState = {
-          url: body.url,
-          title: typeof body.title === 'string' ? body.title.slice(0, 240) : '',
-          author: typeof body.author === 'string' ? body.author.replace(/^@/, '').slice(0, 80) : '',
-          paused: Boolean(body.paused),
-          currentTime: typeof body.currentTime === 'number' && Number.isFinite(body.currentTime) ? body.currentTime : 0,
-          updatedAt: Date.now(),
-        };
-        broadcastDoomEvent('together-live', togetherLiveState);
+    if (pathname === '/api/together/tiktok-live-state') {
+      if (req.method === 'GET') {
+        return sendJson(res, 200, { state: togetherLiveState });
       }
-      return sendJson(res, 200, { ok: true });
+      if (req.method === 'POST') {
+        const body = await readJsonBody(req);
+        if (body && typeof body.url === 'string' && /^https?:\/\//i.test(body.url)) {
+          togetherLiveState = {
+            url: body.url,
+            title: typeof body.title === 'string' ? body.title.slice(0, 240) : '',
+            author: typeof body.author === 'string' ? body.author.replace(/^@/, '').slice(0, 80) : '',
+            paused: Boolean(body.paused),
+            currentTime: typeof body.currentTime === 'number' && Number.isFinite(body.currentTime) ? body.currentTime : 0,
+            updatedAt: Date.now(),
+          };
+          broadcastDoomEvent('together-live', togetherLiveState);
+        }
+        return sendJson(res, 200, { ok: true });
+      }
     }
 
     if (pathname === '/api/together/tiktok-live-cmd') {

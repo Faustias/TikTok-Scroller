@@ -1669,16 +1669,31 @@ fn main() {
       }}
       if (!url) {{
         let vidId = '';
+        const idRe = /(?:^|[^\d])([678]\d{{17,19}})(?:[^\d]|$)/;
         let cur = v;
-        for (let i = 0; i < 8 && cur && !vidId; i++) {{
-          const idAttr = (cur.id || '') + ' ' + (cur.getAttribute?.('data-e2e-vid') || '');
-          const m = idAttr.match(/\b(7\d{{17,19}})\b/);
+        for (let i = 0; i < 16 && cur && !vidId; i++) {{
+          const idAttr = (cur.id || '') + ' ' + (cur.getAttribute?.('data-e2e-vid') || '') + ' ' + (cur.getAttribute?.('data-item-id') || '');
+          const m = idAttr.match(idRe);
           if (m) vidId = m[1];
+          if (!vidId) {{
+            try {{
+              const rk = Object.keys(cur).find((k) => k.startsWith('__reactProps') || k.startsWith('__reactFiber'));
+              if (rk) {{
+                const obj = cur[rk]?.memoizedProps || cur[rk];
+                const cand = obj?.item || obj?.videoData || obj?.data || obj?.itemInfo?.itemStruct || obj;
+                const cid = String(cand?.id || cand?.aweme_id || cand?.video?.id || '');
+                if (/^[678]\d{{17,19}}$/.test(cid)) {{
+                  vidId = cid;
+                  if (!author && cand?.author?.uniqueId) author = String(cand.author.uniqueId);
+                }}
+              }}
+            }} catch {{}}
+          }}
           cur = cur.parentElement;
         }}
         if (!vidId) {{
-          const xg = box.querySelector('[id*="xgwrapper"]');
-          const m = (xg?.id || '').match(/\b(7\d{{17,19}})\b/);
+          const xg = box.querySelector('[id*="xgwrapper"], [id*="video"]');
+          const m = (xg?.id || '').match(idRe);
           if (m) vidId = m[1];
         }}
         if (vidId) url = `https://www.tiktok.com/@${{author || 'i'}}/video/${{vidId}}`;
