@@ -1770,6 +1770,20 @@ fn main() {
         lastUrl = info.url;
         lastPaused = Boolean(v.paused);
         lastPushAt = now;
+        let upcoming = [];
+        try {{
+          const curIdM = info.url.match(/\/(?:video|photo)\/(\d+)/i);
+          const curId = curIdM ? curIdM[1] : '';
+          if (curId && feedItems.length > 0) {{
+            const fi = feedItems.findIndex((it) => it.id === curId);
+            if (fi >= 0) {{
+              for (let k = 1; k <= 3 && fi + k < feedItems.length; k++) {{
+                const nxt = feedItems[fi + k];
+                upcoming.push(`https://www.tiktok.com/@${{nxt.author || 'i'}}/video/${{nxt.id}}`);
+              }}
+            }}
+          }}
+        }} catch {{}}
         fetch(`${{BASE}}/api/together/tiktok-live-state`, {{
           method: 'POST',
           headers: {{ 'Content-Type': 'application/json' }},
@@ -1779,6 +1793,7 @@ fn main() {
             title: info.title,
             paused: Boolean(v.paused),
             currentTime: Number.isFinite(v.currentTime) ? v.currentTime : 0,
+            upcoming,
           }}),
         }}).catch(() => {{}});
       }}

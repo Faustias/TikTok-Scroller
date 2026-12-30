@@ -4111,6 +4111,7 @@
           loop: true,
           loading: false,
           currentTime: typeof d.currentTime === 'number' ? d.currentTime : 0,
+          upcoming: Array.isArray(d.upcoming) ? d.upcoming : [],
           reportedAt: Date.now(),
           source: 'tiktok-live',
         };
@@ -4258,8 +4259,58 @@
     }).catch(() => {});
   }
 
+  let togetherPreloadEl = null;
+  let lastPrefetchedKey = '';
+
+  function prefetchTogetherUrls(urls) {
+    if (!Array.isArray(urls) || urls.length === 0) return;
+    const clean = urls.filter((u) => typeof u === 'string' && /^https?:\/\//i.test(u)).slice(0, 3);
+    if (clean.length === 0) return;
+    const key = clean.join('|');
+    if (key === lastPrefetchedKey) return;
+    lastPrefetchedKey = key;
+
+    fetch('/api/prefetch-urls', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ urls: clean }),
+    })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((data) => {
+        const first = data?.preloaded?.[0];
+        if (!first || !first.streamUrl) return;
+        // Pre-buffer the very next video's initial bytes into browser cache for near-instant start!
+        if (!togetherPreloadEl) {
+          togetherPreloadEl = document.createElement('video');
+          togetherPreloadEl.muted = true;
+          togetherPreloadEl.preload = 'auto';
+          togetherPreloadEl.style.display = 'none';
+          document.body.appendChild(togetherPreloadEl);
+        }
+        if (togetherPreloadEl.getAttribute('src') !== first.streamUrl) {
+          togetherPreloadEl.src = first.streamUrl;
+          try { togetherPreloadEl.load(); } catch {}
+        }
+      })
+      .catch(() => {});
+  }
+
   window.TTTogetherBridge = {
     showToast,
+    prefetchRemoteUrls: prefetchTogetherUrls,
+    getUpcomingUrls: () => {
+      if (state.tiktokAccountMode && Array.isArray(state.tiktokLiveVideo?.upcoming)) {
+        return state.tiktokLiveVideo.upcoming.slice(0, 3);
+      }
+      const col = state.activeCollection;
+      if (!col || !Array.isArray(col.videos) || state.currentIndex < 0) return [];
+      const out = [];
+      for (let offset = 1; offset <= 3; offset++) {
+        const v = col.videos[state.currentIndex + offset];
+        if (v && v.url) out.push(v.url);
+      }
+      return out;
+    },
     stepLocalVideo: (delta) => {
       if (state.tiktokAccountMode) {
         sendTikTokLiveCmd({ cmd: 'step', delta });

@@ -985,6 +985,29 @@
     state.sharedCollection = snap || null;
   }
 
+  function collectUpcomingUrls() {
+    const urls = [];
+    const seen = new Set();
+    const curUrl = state.nowPlaying?.url;
+    if (curUrl) seen.add(curUrl);
+    for (const q of state.queue) {
+      if (q && q.url && !seen.has(q.url)) {
+        seen.add(q.url);
+        urls.push(q.url);
+      }
+      if (urls.length >= 3) return urls;
+    }
+    const feedNext = window.TTTogetherBridge?.getUpcomingUrls?.() || [];
+    for (const u of feedNext) {
+      if (u && !seen.has(u)) {
+        seen.add(u);
+        urls.push(u);
+      }
+      if (urls.length >= 3) break;
+    }
+    return urls;
+  }
+
   function broadcastFullState(targetPeerId = null) {
     if (!state.isHost || !transport) return;
     refreshHostCollectionSnapshot();
@@ -996,6 +1019,7 @@
       settings: state.settings,
       nowPlaying: state.nowPlaying,
       queue: state.queue,
+      upcoming: collectUpcomingUrls(),
       sharedCollection: state.settings.allowCollectionBrowse ? state.sharedCollection : null,
       peers: Array.from(state.peers.values()),
     }, targetPeerId);
@@ -1072,6 +1096,9 @@
             applyRemoteVideo(msg.nowPlaying);
           }
         }
+        if (Array.isArray(msg.upcoming) && msg.upcoming.length > 0) {
+          window.TTTogetherBridge?.prefetchRemoteUrls?.(msg.upcoming);
+        }
         renderRoomUI();
         break;
       }
@@ -1087,12 +1114,15 @@
           state.lastKnownSync = null;
           applyRemoteVideo(msg.video);
           // Re-broadcast to other guests so everyone stays in sync
-          transport.send({ type: 'play_video', seq: state.syncSeq, video: msg.video });
+          transport.send({ type: 'play_video', seq: state.syncSeq, video: msg.video, upcoming: collectUpcomingUrls() });
         } else {
           if (typeof msg.seq === 'number') state.syncSeq = Math.max(state.syncSeq, msg.seq);
           state.nowPlaying = msg.video;
           state.lastKnownSync = null;
           applyRemoteVideo(msg.video);
+          if (Array.isArray(msg.upcoming) && msg.upcoming.length > 0) {
+            window.TTTogetherBridge?.prefetchRemoteUrls?.(msg.upcoming);
+          }
         }
         break;
       }
@@ -1848,7 +1878,12 @@
       }
       state.nowPlaying = video;
       state.lastKnownSync = null;
-      transport.send({ type: 'play_video', seq: state.isHost ? state.syncSeq : undefined, video });
+      transport.send({
+        type: 'play_video',
+        seq: state.isHost ? state.syncSeq : undefined,
+        video,
+        upcoming: state.isHost ? collectUpcomingUrls() : undefined,
+      });
       if (state.isHost) {
         refreshHostCollectionSnapshot();
       }

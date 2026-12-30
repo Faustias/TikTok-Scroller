@@ -2502,6 +2502,37 @@ const server = http.createServer(async (req, res) => {
       }
     }
 
+    // Prefetch / pre-resolve upcoming TikTok URLs in background (used by TikTok Together for instant switching)
+    if (req.method === 'POST' && pathname === '/api/prefetch-urls') {
+      const body = await readJsonBody(req);
+      const rawUrls = Array.isArray(body.urls) ? body.urls : [];
+      const urls = rawUrls
+        .map((u) => String(u || '').trim())
+        .filter((u) => /^https?:\/\//i.test(u))
+        .slice(0, 3);
+      // Resolve first URL synchronously-ish or fire all in background and return status of first
+      const results = [];
+      for (let i = 0; i < urls.length; i++) {
+        const targetUrl = urls[i];
+        const idMatch = targetUrl.match(/\/(?:video|photo)\/(\d+)/i);
+        const vidId = idMatch ? idMatch[1] : crypto.createHash('sha1').update(targetUrl).digest('hex').slice(0, 14);
+        if (i === 0) {
+          try {
+            const resolved = await resolveVideoStream({ id: vidId, url: targetUrl }, 'none', null);
+            results.push({
+              url: targetUrl,
+              type: resolved.type || 'video',
+              streamUrl: resolved.type === 'photo' ? null : `/api/stream-url?url=${encodeURIComponent(targetUrl)}`,
+            });
+          } catch {}
+        } else {
+          // Warm remaining URLs into streamCache asynchronously without blocking response
+          resolveVideoStream({ id: vidId, url: targetUrl }, 'none', null).catch(() => {});
+        }
+      }
+      return sendJson(res, 200, { ok: true, preloaded: results });
+    }
+
     // Stream ANY standalone TikTok URL with HTTP Range support
     if (req.method === 'GET' && pathname === '/api/stream-url') {
       const targetUrl = String(urlObj.searchParams.get('url') || '').trim();
@@ -2559,6 +2590,7 @@ const server = http.createServer(async (req, res) => {
             author: typeof body.author === 'string' ? body.author.replace(/^@/, '').slice(0, 80) : '',
             paused: Boolean(body.paused),
             currentTime: typeof body.currentTime === 'number' && Number.isFinite(body.currentTime) ? body.currentTime : 0,
+            upcoming: Array.isArray(body.upcoming) ? body.upcoming.filter((u) => typeof u === 'string' && /^https?:\/\//i.test(u)).slice(0, 3) : [],
             updatedAt: Date.now(),
           };
           broadcastDoom('together-live', togetherLiveState);
