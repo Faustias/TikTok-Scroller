@@ -3573,6 +3573,11 @@
     new ResizeObserver(() => syncEmbeddedTikTokBounds()).observe(el.tiktokStageMount);
   }
   window.addEventListener('resize', syncEmbeddedTikTokBounds);
+  window.addEventListener('message', (ev) => {
+    if (ev.data && ev.data.type === 'ms-tab-activated') {
+      requestAnimationFrame(() => syncEmbeddedTikTokBounds());
+    }
+  });
   // Hide or shrink embedded child webview when dialogs or right-side drawers open so they are never covered
   for (const dlg of document.querySelectorAll('dialog')) {
     const mo = new MutationObserver(() => syncEmbeddedTikTokBounds());
