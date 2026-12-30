@@ -436,9 +436,13 @@ mod win {
                                 && cur.y <= r.bottom + 24
                             {
                                 let corner = if lmb { detect_corner(cur, r) } else { 0 };
-                                drag_mode = if rmb { 2 } else if corner != 0 { corner } else { 1 };
-                                start_cur = cur;
-                                start_rect = r;
+                                // Leave top 48px bar free for opacity slider & top buttons (unless grabbing a corner or RMB resizing)
+                                let in_top_controls = lmb && corner == 0 && cur.y >= r.top && cur.y <= r.top + 48;
+                                if !in_top_controls {
+                                    drag_mode = if rmb { 2 } else if corner != 0 { corner } else { 1 };
+                                    start_cur = cur;
+                                    start_rect = r;
+                                }
                             }
                         }
                     } else if drag_mode == 1 {

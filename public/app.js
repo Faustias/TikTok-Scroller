@@ -846,10 +846,14 @@
       state.collections = data.collections || [];
       renderCollectionsList();
 
-      if (autoSelect && !state.activeCollection && state.collections.length > 0) {
-        const savedId = data.lastCollectionId || localStorage.getItem('tt_last_collection_id');
-        const target = state.collections.find((c) => c.id === savedId) || state.collections[0];
-        await selectCollection(target.id);
+      if (autoSelect && !state.activeCollection) {
+        if (window.__ttEmbeddedTikTok) {
+          enterTikTokAccountStage();
+        } else if (state.collections.length > 0) {
+          const savedId = data.lastCollectionId || localStorage.getItem('tt_last_collection_id');
+          const target = state.collections.find((c) => c.id === savedId) || state.collections[0];
+          await selectCollection(target.id);
+        }
       }
     } catch (err) {
       showToast(t('errLoadCollections', { err: err.message }));
