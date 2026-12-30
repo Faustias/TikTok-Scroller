@@ -3503,8 +3503,21 @@
       return;
     }
     const r = el.tiktokStageMount.getBoundingClientRect();
-    if (r.width >= 100 && r.height >= 100) {
-      window.__ttWinCtrl(`tiktok-show?x=${Math.round(r.left)}&y=${Math.round(r.top)}&w=${Math.round(r.width)}&h=${Math.round(r.height)}`);
+    let maxRight = r.right;
+    for (const drawerId of ['togetherDrawer', 'commentsDrawer']) {
+      const dr = document.getElementById(drawerId);
+      if (dr && !dr.hidden) {
+        const drRect = dr.getBoundingClientRect();
+        if (drRect.width > 0 && drRect.left < maxRight) {
+          maxRight = drRect.left;
+        }
+      }
+    }
+    const availW = Math.round(maxRight - r.left);
+    if (availW >= 180 && r.height >= 100) {
+      window.__ttWinCtrl(`tiktok-show?x=${Math.round(r.left)}&y=${Math.round(r.top)}&w=${availW}&h=${Math.round(r.height)}`);
+    } else {
+      window.__ttWinCtrl('tiktok-hide');
     }
   }
 
@@ -3560,11 +3573,18 @@
     new ResizeObserver(() => syncEmbeddedTikTokBounds()).observe(el.tiktokStageMount);
   }
   window.addEventListener('resize', syncEmbeddedTikTokBounds);
-  // Hide embedded child webview while any native <dialog> modal is open so dialogs stay on top
+  // Hide or shrink embedded child webview when dialogs or right-side drawers open so they are never covered
   for (const dlg of document.querySelectorAll('dialog')) {
     const mo = new MutationObserver(() => syncEmbeddedTikTokBounds());
     mo.observe(dlg, { attributes: true, attributeFilter: ['open'] });
     dlg.addEventListener('close', () => syncEmbeddedTikTokBounds());
+  }
+  for (const drawerId of ['togetherDrawer', 'commentsDrawer']) {
+    const dr = document.getElementById(drawerId);
+    if (dr) {
+      const mo = new MutationObserver(() => syncEmbeddedTikTokBounds());
+      mo.observe(dr, { attributes: true, attributeFilter: ['hidden'] });
+    }
   }
 
   if (el.doomAlwaysTikTokAccountToggle) {
