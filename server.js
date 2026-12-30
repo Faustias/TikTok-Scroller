@@ -677,7 +677,7 @@ function proxyUrl(targetUrl, customHeaders, req, res, redirectsLeft = 5) {
     headers['Range'] = req.headers.range;
   }
 
-  const upstreamReq = client.request(parsedUrl, { method: 'GET', headers }, (upstreamRes) => {
+  const upstreamReq = client.request(parsedUrl, { method: 'GET', headers, timeout: 15000 }, (upstreamRes) => {
     const status = upstreamRes.statusCode || 502;
     if ([301, 302, 303, 307, 308].includes(status) && upstreamRes.headers.location && redirectsLeft > 0) {
       upstreamRes.resume();
@@ -687,7 +687,7 @@ function proxyUrl(targetUrl, customHeaders, req, res, redirectsLeft = 5) {
     }
 
     const outHeaders = {};
-    const passHeaders = ['content-type', 'content-length', 'content-range', 'accept-ranges', 'cache-control'];
+    const passHeaders = ['content-type', 'content-length', 'content-range', 'accept-ranges'];
     for (const h of passHeaders) {
       if (upstreamRes.headers[h]) {
         outHeaders[h] = upstreamRes.headers[h];
@@ -696,9 +696,18 @@ function proxyUrl(targetUrl, customHeaders, req, res, redirectsLeft = 5) {
     if (!outHeaders['accept-ranges']) {
       outHeaders['accept-ranges'] = 'bytes';
     }
+    // Allow Chromium to cache video bytes locally so looping & seeking never stall on CDN
+    outHeaders['cache-control'] = 'private, max-age=600';
 
     res.writeHead(status, outHeaders);
+    upstreamRes.on('error', () => {
+      try { res.destroy(); } catch {}
+    });
     upstreamRes.pipe(res);
+  });
+
+  upstreamReq.on('timeout', () => {
+    upstreamReq.destroy(new Error('Upstream stream timeout'));
   });
 
   upstreamReq.on('error', (err) => {

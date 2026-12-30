@@ -1843,9 +1843,40 @@
 
   el.videoPlayer.addEventListener('error', () => {
     if (!el.videoPlayer.getAttribute('src')) return;
-    const video = state.activeCollection?.videos[state.currentIndex];
+    const video = state.togetherRemoteVideo || state.activeCollection?.videos[state.currentIndex];
     showVideoError(t('decodeError'), video?.url);
   });
+
+  // Lightweight stall auto-recovery watchdog: unsticks frozen CDN range requests automatically
+  let stallLastTime = -1;
+  let stallTicks = 0;
+  setInterval(() => {
+    if (state.mediaMode !== 'video' || !el.videoPlayer.getAttribute('src')) {
+      stallTicks = 0;
+      return;
+    }
+    if (el.videoPlayer.paused || el.videoPlayer.ended || state.isSeeking) {
+      stallTicks = 0;
+      stallLastTime = el.videoPlayer.currentTime;
+      return;
+    }
+    const cur = el.videoPlayer.currentTime;
+    if (Math.abs(cur - stallLastTime) < 0.02) {
+      stallTicks += 1;
+      if (stallTicks >= 2) {
+        stallTicks = 0;
+        try {
+          const dur = el.videoPlayer.duration;
+          const bump = Number.isFinite(dur) && dur > 0 ? Math.min(dur - 0.1, cur + 0.06) : cur + 0.06;
+          el.videoPlayer.currentTime = Math.max(0, bump);
+          el.videoPlayer.play().catch(() => {});
+        } catch {}
+      }
+    } else {
+      stallTicks = 0;
+      stallLastTime = cur;
+    }
+  }, 1800);
 
   el.videoPlayer.addEventListener('loadedmetadata', () => {
     el.timeDuration.textContent = formatTime(el.videoPlayer.duration);
