@@ -1070,7 +1070,7 @@ function setCorsForImport(req, res) {
   const origin = req.headers.origin || '';
   if (origin === 'https://www.tiktok.com' || origin === 'https://tiktok.com' || origin === `http://${HOST}:${PORT}`) {
     res.setHeader('Access-Control-Allow-Origin', origin);
-    res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
+    res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PATCH, OPTIONS');
     res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
     res.setHeader('Access-Control-Allow-Private-Network', 'true');
   }
