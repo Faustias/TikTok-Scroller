@@ -4162,6 +4162,11 @@
       el.videoPlayer.src = data.streamUrl;
       el.videoPlayer.playbackRate = SPEEDS[state.speedIdx];
       el.videoPlayer.loop = !state.autoNext;
+      const onReadySnap = () => {
+        el.videoPlayer.removeEventListener('canplay', onReadySnap);
+        window.TTTogether?.onRemoteMediaReady?.();
+      };
+      el.videoPlayer.addEventListener('canplay', onReadySnap);
       if (typeof remoteVideo.currentTime === 'number' && remoteVideo.currentTime > 0.5) {
         el.videoPlayer.currentTime = remoteVideo.currentTime;
       }
@@ -4232,9 +4237,11 @@
       const media = state.mediaMode === 'photo' ? el.photoAudio : el.videoPlayer;
       if (!media || !media.getAttribute('src')) return;
       if (typeof currentTime === 'number' && Number.isFinite(currentTime)) {
-        const drift = Math.abs((media.currentTime || 0) - currentTime);
-        if (seek || drift > 0.85) {
-          try { media.currentTime = currentTime; } catch {}
+        const dur = media.duration;
+        const clamped = Number.isFinite(dur) && dur > 0 ? Math.min(Math.max(0, currentTime), Math.max(0, dur - 0.15)) : Math.max(0, currentTime);
+        const drift = Math.abs((media.currentTime || 0) - clamped);
+        if (seek || drift > 0.6) {
+          try { media.currentTime = clamped; } catch {}
         }
       }
       if (paused) {

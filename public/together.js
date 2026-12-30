@@ -389,12 +389,27 @@
       this.onAppMessage = opts.onAppMessage;
       this.onTransportChange = opts.onTransportChange;
       this.onPeerDisconnected = opts.onPeerDisconnected;
+      this.getPeerCount = opts.getPeerCount || (() => 0);
 
       this.mqtt = null;
       this.customWs = null;
       this.topic = `tt-scroller-together/v1/${this.roomCode}`;
       this.pcs = new Map(); // remoteId -> { pc, dc, open }
+      this.seenMids = new Set();
       this.closed = false;
+    }
+
+    _dispatchAppMessage(msg) {
+      if (!msg || msg.from === this.peerId) return;
+      if (msg.mid) {
+        if (this.seenMids.has(msg.mid)) return;
+        this.seenMids.add(msg.mid);
+        if (this.seenMids.size > 150) {
+          const first = this.seenMids.values().next().value;
+          this.seenMids.delete(first);
+        }
+      }
+      this.onAppMessage?.(msg);
     }
 
     start() {
@@ -421,9 +436,7 @@
         ws.onmessage = (ev) => {
           try {
             const msg = JSON.parse(String(ev.data));
-            if (msg && msg.from !== this.peerId) {
-              this.onAppMessage?.(msg);
-            }
+            this._dispatchAppMessage(msg);
           } catch {}
         };
         ws.onclose = () => {
@@ -492,9 +505,7 @@
         dc.onmessage = (ev) => {
           try {
             const msg = JSON.parse(String(ev.data));
-            if (msg && msg.from !== this.peerId) {
-              this.onAppMessage?.(msg);
-            }
+            this._dispatchAppMessage(msg);
           } catch {}
         };
       };
@@ -590,12 +601,12 @@
 
       // Application message delivered via MQTT auto-fallback (when P2P isn't open yet or blocked by symmetric NAT)
       if (msg.type) {
-        this.onAppMessage?.(msg);
+        this._dispatchAppMessage(msg);
       }
     }
 
     send(payload, targetPeerId = null) {
-      const msg = { ...payload, from: this.peerId };
+      const msg = { ...payload, from: this.peerId, mid: randomId(8) };
       if (targetPeerId) msg.to = targetPeerId;
       const text = JSON.stringify(msg);
 
@@ -616,15 +627,17 @@
         return;
       }
 
-      let allP2P = this.pcs.size > 0;
+      let openP2PCount = 0;
       for (const entry of this.pcs.values()) {
         if (entry.open && entry.dc?.readyState === 'open') {
-          try { entry.dc.send(text); } catch { allP2P = false; }
-        } else {
-          allP2P = false;
+          try {
+            entry.dc.send(text);
+            openP2PCount += 1;
+          } catch {}
         }
       }
-      if (!allP2P) {
+      const expectedRemotePeers = Math.max(1, this.getPeerCount() - 1);
+      if (openP2PCount < expectedRemotePeers) {
         this._sendSignal(msg);
       }
     }
@@ -675,6 +688,8 @@
     collectionSearch: '',
     suppressLocalEventsUntil: 0,
     heartbeatTimer: null,
+    syncTickTimer: null,
+    lastKnownSync: null,
     lanRelayRunning: false,
     lanAddresses: [],
   };
@@ -858,6 +873,7 @@
       roomCode,
       mode: state.connMode,
       customUrl: state.customRelayUrl,
+      getPeerCount: () => state.peers.size,
       onAppMessage: handleIncomingMessage,
       onTransportChange: (st) => {
         state.transportStatus = st;
@@ -868,6 +884,23 @@
       },
     });
     transport.start();
+
+    clearInterval(state.syncTickTimer);
+    state.syncTickTimer = setInterval(() => {
+      if (!state.connected || !transport || !state.isHost) return;
+      const cur = window.TTTogetherBridge?.getCurrentVideo?.();
+      if (!cur || !cur.url) return;
+      state.nowPlaying = cur;
+      transport.send({
+        type: 'sync_tick',
+        url: cur.url,
+        title: cur.title || '',
+        author: cur.author || '',
+        thumbnail: cur.thumbnail || '',
+        paused: Boolean(cur.paused),
+        currentTime: typeof cur.currentTime === 'number' ? cur.currentTime : 0,
+      });
+    }, 1800);
 
     clearInterval(state.heartbeatTimer);
     state.heartbeatTimer = setInterval(() => {
@@ -899,6 +932,9 @@
     }
     clearInterval(state.heartbeatTimer);
     state.heartbeatTimer = null;
+    clearInterval(state.syncTickTimer);
+    state.syncTickTimer = null;
+    state.lastKnownSync = null;
     if (transport) {
       transport.close();
       transport = null;
@@ -1044,10 +1080,19 @@
 
       case 'playback': {
         if (state.isHost && state.settings.whoCanPause !== 'everyone') return;
+        const compensatedTime = typeof msg.currentTime === 'number'
+          ? (msg.paused ? msg.currentTime : msg.currentTime + 0.12)
+          : null;
+        state.lastKnownSync = {
+          url: state.nowPlaying?.url || null,
+          paused: Boolean(msg.paused),
+          currentTime: compensatedTime,
+          receivedAt: Date.now(),
+        };
         state.suppressLocalEventsUntil = Date.now() + 900;
         window.TTTogetherBridge?.applyRemotePlayback?.({
           paused: Boolean(msg.paused),
-          currentTime: typeof msg.currentTime === 'number' ? msg.currentTime : null,
+          currentTime: compensatedTime,
           seek: Boolean(msg.seek),
         });
         if (state.isHost) {
@@ -1058,6 +1103,40 @@
             seek: Boolean(msg.seek),
           });
         }
+        break;
+      }
+
+      case 'sync_tick': {
+        if (state.isHost || !msg.url) return;
+        const targetTime = typeof msg.currentTime === 'number'
+          ? (msg.paused ? msg.currentTime : msg.currentTime + 0.14)
+          : null;
+        state.lastKnownSync = {
+          url: msg.url,
+          paused: Boolean(msg.paused),
+          currentTime: targetTime,
+          receivedAt: Date.now(),
+        };
+        const curLocal = window.TTTogetherBridge?.getCurrentVideo?.();
+        if (!curLocal || curLocal.url !== msg.url) {
+          const video = {
+            url: msg.url,
+            title: msg.title || '',
+            author: msg.author || '',
+            thumbnail: msg.thumbnail || '',
+            paused: Boolean(msg.paused),
+            currentTime: targetTime || 0,
+          };
+          state.nowPlaying = video;
+          applyRemoteVideo(video);
+          break;
+        }
+        state.suppressLocalEventsUntil = Date.now() + 700;
+        window.TTTogetherBridge?.applyRemotePlayback?.({
+          paused: Boolean(msg.paused),
+          currentTime: targetTime,
+          seek: false,
+        });
         break;
       }
 
@@ -1722,7 +1801,26 @@
       });
     },
     onLocalVideoEnded: () => {
-      return playNextFromQueueIfAny();
+      if (!state.connected) return false;
+      if (playNextFromQueueIfAny()) return true;
+      // Guests never independently advance to a different local video - wait for Host sync
+      if (!state.isHost) return true;
+      return false;
+    },
+    onRemoteMediaReady: () => {
+      // As soon as Guest's video finishes buffering, immediately snap to Host's latest live timestamp!
+      if (!state.connected || state.isHost || !state.lastKnownSync) return;
+      const sync = state.lastKnownSync;
+      const curLocal = window.TTTogetherBridge?.getCurrentVideo?.();
+      if (!curLocal || (sync.url && curLocal.url !== sync.url)) return;
+      const elapsed = sync.paused ? 0 : Math.max(0, (Date.now() - sync.receivedAt) / 1000);
+      const targetTime = typeof sync.currentTime === 'number' ? sync.currentTime + elapsed : null;
+      state.suppressLocalEventsUntil = Date.now() + 800;
+      window.TTTogetherBridge?.applyRemotePlayback?.({
+        paused: sync.paused,
+        currentTime: targetTime,
+        seek: true,
+      });
     },
     onLanguageChanged: () => {
       applyTogetherI18n();
