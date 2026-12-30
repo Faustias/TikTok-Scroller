@@ -34,6 +34,7 @@ struct DynamicOpacityConfig {
 #[serde(rename_all = "camelCase")]
 struct DoomConfig {
     opacity: Option<f64>,
+    lock_and_scroll: Option<bool>,
     dynamic_opacity: Option<DynamicOpacityConfig>,
     hotkeys: Option<HotkeysConfig>,
 }
@@ -313,6 +314,8 @@ mod win {
         let mut dyn_in_lock = true;
         let mut dyn_in_unlocked = false;
         let mut last_locked = false;
+        let mut lock_and_scroll = false;
+        let mut wheel_hook_on = false;
         let mut temp_unlocked = false;
         let mut last_hold_active = false;
         let mut last_zoom: f64 = 1.0;
@@ -366,11 +369,6 @@ mod win {
                 let hold_active = test_hold(&hold_vks);
                 if hold_active != last_hold_active {
                     last_hold_active = hold_active;
-                    HOLD_ACTIVE.store(hold_active, Ordering::Relaxed);
-                    if hook_tid != 0 {
-                        let msg_id = if hold_active { WM_HOOK_ENABLE } else { WM_HOOK_DISABLE };
-                        PostThreadMessageW(hook_tid, msg_id, 0, 0);
-                    }
                     sync_web_flags(&webview, last_locked, hold_active);
                 }
 
@@ -471,9 +469,25 @@ mod win {
                     }
                 }
 
-                // 2b. Dynamic Opacity + Native WebView2 responsive zoom for tiktok.com
+                // 2b. Dynamic Opacity + Lock-and-Scroll wheel hook + Native WebView2 responsive zoom
                 let mut wr = RECT { left: 0, top: 0, right: 0, bottom: 0 };
                 let has_rect = GetWindowRect(hwnd, &mut wr) != 0;
+                let hovered = has_rect
+                    && cur.x >= wr.left
+                    && cur.x <= wr.right
+                    && cur.y >= wr.top
+                    && cur.y <= wr.bottom;
+
+                // Enable dedicated zero-sleep wheel hook ONLY when Hold is pressed OR (Lock & Scroll + Locked + hovering over PiP)
+                let want_wheel_hook = hold_active || (lock_and_scroll && last_locked && hovered);
+                if want_wheel_hook != wheel_hook_on {
+                    wheel_hook_on = want_wheel_hook;
+                    HOLD_ACTIVE.store(want_wheel_hook, Ordering::Relaxed);
+                    if hook_tid != 0 {
+                        let msg_id = if want_wheel_hook { WM_HOOK_ENABLE } else { WM_HOOK_DISABLE };
+                        PostThreadMessageW(hook_tid, msg_id, 0, 0);
+                    }
+                }
 
                 if is_tiktok_site && has_rect && (tick % 6 == 0 || drag_mode == 2) {
                     let sf = webview.scale_factor().unwrap_or(1.0).max(0.5);
@@ -493,13 +507,10 @@ mod win {
                 let target_alpha: f32 = if use_dyn {
                     if hold_active || drag_mode != 0 {
                         dyn_idle_alpha as f32
+                    } else if hovered {
+                        dyn_hover_alpha as f32
                     } else {
-                        let hovered = has_rect
-                            && cur.x >= wr.left
-                            && cur.x <= wr.right
-                            && cur.y >= wr.top
-                            && cur.y <= wr.bottom;
-                        if hovered { dyn_hover_alpha as f32 } else { dyn_idle_alpha as f32 }
+                        dyn_idle_alpha as f32
                     }
                 } else {
                     last_alpha.clamp(12, 255) as f32
@@ -534,6 +545,7 @@ mod win {
                             let opacity = cfg.opacity.unwrap_or(0.9).clamp(0.15, 1.0);
                             let alpha = (opacity * 255.0).round() as u8;
                             let locked = st.locked.unwrap_or(false);
+                            lock_and_scroll = cfg.lock_and_scroll.unwrap_or(false);
 
                             if let Some(d) = cfg.dynamic_opacity {
                                 dyn_enabled = d.enabled.unwrap_or(false);

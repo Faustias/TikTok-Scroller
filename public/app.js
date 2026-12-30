@@ -68,6 +68,7 @@
       refreshedThumbs: 'Loaded {n} thumbnails & titles',
       doomCollectionLabel: 'Collection to play',
       doomLockLabel: 'Lock (Click-through: ignores all clicks & dragging)',
+      doomLockAndScrollLabel: 'Lock and scroll (scroll with wheel over locked PiP without holding bind)',
       doomHotkeysTitle: 'Global Hotkeys (work in games & while Locked)',
       hkNext: 'Next video',
       hkPrev: 'Previous video',
@@ -306,6 +307,7 @@
       refreshedThumbs: 'Обновлено обложек и названий: {n}',
       doomCollectionLabel: 'Коллекция для просмотра',
       doomLockLabel: 'Lock (сквозь клики: не выделяется и не перетаскивается)',
+      doomLockAndScrollLabel: 'Lock and scroll (скролл колесиком над PiP в режиме Lock без зажатия бинда)',
       doomHotkeysTitle: 'Глобальные бинды (работают в играх и в режиме Lock)',
       hkNext: 'Следующее видео',
       hkPrev: 'Предыдущее видео',
@@ -722,6 +724,7 @@
     doomAutoScrollPicturesToggle: document.getElementById('doomAutoScrollPicturesToggle'),
     doomAutoSkipLivesToggle: document.getElementById('doomAutoSkipLivesToggle'),
     doomLockToggle: document.getElementById('doomLockToggle'),
+    doomLockAndScrollToggle: document.getElementById('doomLockAndScrollToggle'),
     tiktokAccountStatus: document.getElementById('tiktokAccountStatus'),
     tiktokLoginBtn: document.getElementById('tiktokLoginBtn'),
     tiktokLogoutBtn: document.getElementById('tiktokLogoutBtn'),
@@ -3121,6 +3124,7 @@
     if (el.doomAutoScrollPicturesToggle) el.doomAutoScrollPicturesToggle.checked = Boolean(cfg.autoScrollPictures);
     if (el.doomAutoSkipLivesToggle) el.doomAutoSkipLivesToggle.checked = cfg.autoSkipEndedLives !== false;
     if (el.doomLockToggle) el.doomLockToggle.checked = Boolean(st.locked);
+    if (el.doomLockAndScrollToggle) el.doomLockAndScrollToggle.checked = Boolean(cfg.lockAndScroll);
     if (el.doomAlwaysTikTokAccountToggle) {
       const signedIn = Boolean(lastTikTokAccount?.hasSession);
       el.doomAlwaysTikTokAccountToggle.disabled = !signedIn;
@@ -3779,6 +3783,12 @@
   if (el.doomLockToggle) {
     el.doomLockToggle.addEventListener('change', () => {
       patchDoomConfig({ locked: el.doomLockToggle.checked });
+    });
+  }
+
+  if (el.doomLockAndScrollToggle) {
+    el.doomLockAndScrollToggle.addEventListener('change', () => {
+      patchDoomConfig({ lockAndScroll: el.doomLockAndScrollToggle.checked });
     });
   }
 

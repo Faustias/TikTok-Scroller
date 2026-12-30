@@ -44,6 +44,7 @@ const DEFAULT_DOOMSCROLL_CONFIG = {
   autoScrollPictures: false,
   autoSkipEndedLives: true,
   alwaysOpenInTikTokAccount: false,
+  lockAndScroll: false,
   source: 'feed',
   collectionId: null,
   region: 'US',
@@ -1819,6 +1820,9 @@ const server = http.createServer(async (req, res) => {
       }
       if (typeof body.alwaysOpenInTikTokAccount === 'boolean') {
         cfg.alwaysOpenInTikTokAccount = body.alwaysOpenInTikTokAccount;
+      }
+      if (typeof body.lockAndScroll === 'boolean') {
+        cfg.lockAndScroll = body.lockAndScroll;
       }
       if (body.source === 'feed' || body.source === 'collection' || body.source === 'tiktok-live') {
         cfg.source = body.source;
