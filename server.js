@@ -2502,33 +2502,35 @@ const server = http.createServer(async (req, res) => {
       }
     }
 
-    // Prefetch / pre-resolve upcoming TikTok URLs in background (used by TikTok Together for instant switching)
+    // Prefetch / pre-resolve upcoming TikTok URLs in background (rate-limited to 1 at a time so it never clogs CPU/network)
     if (req.method === 'POST' && pathname === '/api/prefetch-urls') {
       const body = await readJsonBody(req);
       const rawUrls = Array.isArray(body.urls) ? body.urls : [];
       const urls = rawUrls
         .map((u) => String(u || '').trim())
         .filter((u) => /^https?:\/\//i.test(u))
-        .slice(0, 3);
-      // Resolve first URL synchronously-ish or fire all in background and return status of first
+        .slice(0, 2);
       const results = [];
-      for (let i = 0; i < urls.length; i++) {
-        const targetUrl = urls[i];
+      if (urls[0]) {
+        const targetUrl = urls[0];
         const idMatch = targetUrl.match(/\/(?:video|photo)\/(\d+)/i);
         const vidId = idMatch ? idMatch[1] : crypto.createHash('sha1').update(targetUrl).digest('hex').slice(0, 14);
-        if (i === 0) {
-          try {
-            const resolved = await resolveVideoStream({ id: vidId, url: targetUrl }, 'none', null);
-            results.push({
-              url: targetUrl,
-              type: resolved.type || 'video',
-              streamUrl: resolved.type === 'photo' ? null : `/api/stream-url?url=${encodeURIComponent(targetUrl)}`,
-            });
-          } catch {}
-        } else {
-          // Warm remaining URLs into streamCache asynchronously without blocking response
+        try {
+          const resolved = await resolveVideoStream({ id: vidId, url: targetUrl }, 'none', null);
+          results.push({
+            url: targetUrl,
+            type: resolved.type || 'video',
+            streamUrl: resolved.type === 'photo' ? null : `/api/stream-url?url=${encodeURIComponent(targetUrl)}`,
+          });
+        } catch {}
+      }
+      if (urls[1]) {
+        const targetUrl = urls[1];
+        const idMatch = targetUrl.match(/\/(?:video|photo)\/(\d+)/i);
+        const vidId = idMatch ? idMatch[1] : crypto.createHash('sha1').update(targetUrl).digest('hex').slice(0, 14);
+        setTimeout(() => {
           resolveVideoStream({ id: vidId, url: targetUrl }, 'none', null).catch(() => {});
-        }
+        }, 1200);
       }
       return sendJson(res, 200, { ok: true, preloaded: results });
     }

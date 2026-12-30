@@ -1714,6 +1714,7 @@ fn main() {
       return null;
     }};
     const extractInfo = (v) => {{
+      if (v && v.__ttCachedInfo && v.__ttCachedInfo.url) return v.__ttCachedInfo;
       const box = v ? (v.closest('[data-e2e="recommend-list-item-container"], article, [class*="DivItemContainer"]') || document) : document;
       let url = /\/(video|photo)\/\d+/i.test(location.href) ? location.href.split('?')[0] : '';
       if (!url) {{
@@ -1731,15 +1732,10 @@ fn main() {
       if (!url) {{
         let vidId = '';
         const idRe = /(?:^|[^\d])([678]\d{{17,19}})(?:[^\d]|$)/;
-        const fromFiber = (v && findIdInFiber(v)) || (box !== document && findIdInFiber(box));
-        if (fromFiber && fromFiber.id) {{
-          vidId = fromFiber.id;
-          if (!author && fromFiber.author) author = fromFiber.author;
-        }}
         let cur = v;
         for (let i = 0; i < 16 && cur && !vidId; i++) {{
-          const tagHead = (cur.outerHTML || '').slice(0, 400);
-          const m = tagHead.match(idRe);
+          const idAttr = (cur.id || '') + ' ' + (cur.getAttribute?.('data-e2e-vid') || '') + ' ' + (cur.getAttribute?.('data-item-id') || '');
+          const m = idAttr.match(idRe);
           if (m) vidId = m[1];
           cur = cur.parentElement;
         }}
@@ -1747,6 +1743,13 @@ fn main() {
           const xg = box.querySelector('[id*="xgwrapper"], [id*="video"], [data-e2e-vid]');
           const m = ((xg?.id || '') + ' ' + (xg?.getAttribute?.('data-e2e-vid') || '')).match(idRe);
           if (m) vidId = m[1];
+        }}
+        if (!vidId) {{
+          const fromFiber = (v && findIdInFiber(v)) || (box !== document && findIdInFiber(box));
+          if (fromFiber && fromFiber.id) {{
+            vidId = fromFiber.id;
+            if (!author && fromFiber.author) author = fromFiber.author;
+          }}
         }}
         if (!vidId && feedItems.length > 0 && (author || title)) {{
           const aLow = author.toLowerCase();
@@ -1756,7 +1759,9 @@ fn main() {
         }}
         if (vidId) url = `https://www.tiktok.com/@${{author || 'i'}}/video/${{vidId}}`;
       }}
-      return {{ url, author, title }};
+      const res = {{ url, author, title }};
+      if (v && url) v.__ttCachedInfo = res;
+      return res;
     }};
     setInterval(() => {{
       if (document.visibilityState !== 'visible') return;
@@ -1797,7 +1802,7 @@ fn main() {
           }}),
         }}).catch(() => {{}});
       }}
-    }}, 450);
+    }}, 750);
     setInterval(() => {{
       if (document.visibilityState !== 'visible') return;
       fetch(`${{BASE}}/api/together/tiktok-live-cmd?since=${{lastCmdId}}`)
@@ -1823,7 +1828,7 @@ fn main() {
           }}
         }})
         .catch(() => {{}});
-    }}, 350);
+    }}, 500);
   }}
 }})();
 {1}
