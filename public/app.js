@@ -4111,6 +4111,7 @@
           loop: true,
           loading: false,
           currentTime: typeof d.currentTime === 'number' ? d.currentTime : 0,
+          reportedAt: Date.now(),
           source: 'tiktok-live',
         };
         if (urlChanged) {
@@ -4272,7 +4273,9 @@
     },
     getCurrentVideo: () => {
       if (state.tiktokAccountMode && state.tiktokLiveVideo && state.tiktokLiveVideo.url) {
-        return { ...state.tiktokLiveVideo };
+        const live = state.tiktokLiveVideo;
+        const extra = live.paused ? 0 : Math.min(2.5, Math.max(0, (Date.now() - (live.reportedAt || Date.now())) / 1000));
+        return { ...live, currentTime: (live.currentTime || 0) + extra };
       }
       const isLoading = !el.videoLoading.hidden || (state.mediaMode === 'video' && el.videoPlayer.readyState < 2);
       if (state.togetherRemoteVideo && state.togetherRemoteVideo.url) {
@@ -4333,12 +4336,29 @@
       if (typeof loop === 'boolean' && state.mediaMode === 'video') {
         media.loop = loop;
       }
-      if (typeof currentTime === 'number' && Number.isFinite(currentTime)) {
+      const baseRate = SPEEDS[state.speedIdx] || 1;
+      if (typeof currentTime === 'number' && Number.isFinite(currentTime) && media.readyState >= 1) {
         const dur = media.duration;
         const clamped = Number.isFinite(dur) && dur > 0 ? Math.min(Math.max(0, currentTime), Math.max(0, dur - 0.15)) : Math.max(0, currentTime);
-        const drift = Math.abs((media.currentTime || 0) - clamped);
-        if (seek || drift > 0.35) {
-          try { media.currentTime = clamped; } catch {}
+        const signedDrift = clamped - (media.currentTime || 0); // >0 means guest is behind host
+        const absDrift = Math.abs(signedDrift);
+        const now = Date.now();
+        const canHardSeek = now >= (state.lastTogetherHardSeekAt || 0) + 3800;
+
+        if (seek) {
+          if (absDrift > 0.25) {
+            try { media.currentTime = clamped; state.lastTogetherHardSeekAt = now; } catch {}
+          }
+          if (state.mediaMode === 'video') media.playbackRate = baseRate;
+        } else if (absDrift > 2.6 && canHardSeek) {
+          // Large desync (>2.6s): hard seek once with cooldown so it never causes a buffering loop
+          try { media.currentTime = clamped; state.lastTogetherHardSeekAt = now; } catch {}
+          if (state.mediaMode === 'video') media.playbackRate = baseRate;
+        } else if (!paused && state.mediaMode === 'video' && absDrift > 0.4 && absDrift <= 2.6) {
+          // Smooth zero-buffering speed catch-up!
+          media.playbackRate = signedDrift > 0 ? Math.min(1.12, baseRate * 1.08) : Math.max(0.88, baseRate * 0.93);
+        } else if (state.mediaMode === 'video' && media.playbackRate !== baseRate) {
+          media.playbackRate = baseRate;
         }
       }
       if (paused) {

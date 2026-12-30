@@ -913,7 +913,7 @@
         loop: Boolean(cur.loop),
         currentTime: typeof cur.currentTime === 'number' ? cur.currentTime : 0,
       });
-    }, 1200);
+    }, 2400);
 
     clearInterval(state.heartbeatTimer);
     state.heartbeatTimer = setInterval(() => {
