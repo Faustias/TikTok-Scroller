@@ -1827,9 +1827,15 @@
     el.videoLoading.hidden = true;
     el.videoError.hidden = true;
     updatePlayIcons();
+    window.TTTogether?.onNativeMediaState?.(false, el.videoPlayer.currentTime);
   });
 
-  el.videoPlayer.addEventListener('pause', updatePlayIcons);
+  el.videoPlayer.addEventListener('pause', () => {
+    updatePlayIcons();
+    if (el.videoPlayer.getAttribute('src') && !el.videoPlayer.ended) {
+      window.TTTogether?.onNativeMediaState?.(true, el.videoPlayer.currentTime);
+    }
+  });
 
   el.videoPlayer.addEventListener('ended', () => {
     if (window.TTTogether?.onLocalVideoEnded?.()) return;

@@ -85,6 +85,8 @@
       addedBy: 'by {name}',
       nowPlayingFromQueue: 'Playing from Queue',
       queueFabTitle: 'Add current video to Together Queue',
+      peerPaused: '⏸ {name} paused',
+      peerResumed: '▶ {name} resumed',
     },
     ru: {
       togetherBtn: 'Вместе',
@@ -152,6 +154,8 @@
       addedBy: 'от {name}',
       nowPlayingFromQueue: 'Из общей очереди',
       queueFabTitle: 'Добавить текущее видео в очередь Together',
+      peerPaused: '⏸ {name} поставил(а) на паузу',
+      peerResumed: '▶ {name} продолжил(а) просмотр',
     },
   };
 
@@ -687,6 +691,8 @@
     sharedCollection: null, // { title, total, items: [{ index, url, title, author, thumbnail }] }
     collectionSearch: '',
     suppressLocalEventsUntil: 0,
+    ignoreSyncTickUntil: 0,
+    syncSeq: 0,
     heartbeatTimer: null,
     syncTickTimer: null,
     lastKnownSync: null,
@@ -893,6 +899,7 @@
       state.nowPlaying = cur;
       transport.send({
         type: 'sync_tick',
+        seq: state.syncSeq,
         url: cur.url,
         title: cur.title || '',
         author: cur.author || '',
@@ -935,6 +942,8 @@
     clearInterval(state.syncTickTimer);
     state.syncTickTimer = null;
     state.lastKnownSync = null;
+    state.syncSeq = 0;
+    state.ignoreSyncTickUntil = 0;
     if (transport) {
       transport.close();
       transport = null;
@@ -1079,28 +1088,56 @@
       }
 
       case 'playback': {
-        if (state.isHost && state.settings.whoCanPause !== 'everyone') return;
-        const compensatedTime = typeof msg.currentTime === 'number'
-          ? (msg.paused ? msg.currentTime : msg.currentTime + 0.12)
+        if (state.isHost && state.settings.whoCanPause !== 'everyone') {
+          // Guest tried to pause when not allowed: push Host's authoritative state back immediately
+          const cur = window.TTTogetherBridge?.getCurrentVideo?.();
+          if (cur && cur.url) {
+            transport.send({
+              type: 'playback',
+              seq: state.syncSeq,
+              paused: Boolean(cur.paused),
+              currentTime: typeof cur.currentTime === 'number' ? cur.currentTime : 0,
+              seek: true,
+              silent: true,
+            }, fromId);
+          }
+          return;
+        }
+        if (typeof msg.seq === 'number' && msg.seq < state.syncSeq) return;
+        if (state.isHost) {
+          state.syncSeq += 1;
+        } else if (typeof msg.seq === 'number') {
+          state.syncSeq = Math.max(state.syncSeq, msg.seq);
+        }
+        // Always lock exact frame on pause/resume (no drift when pausing or resuming!)
+        const exactTime = typeof msg.currentTime === 'number'
+          ? (msg.paused ? msg.currentTime : msg.currentTime + 0.08)
           : null;
         state.lastKnownSync = {
           url: state.nowPlaying?.url || null,
           paused: Boolean(msg.paused),
-          currentTime: compensatedTime,
+          currentTime: exactTime,
           receivedAt: Date.now(),
         };
-        state.suppressLocalEventsUntil = Date.now() + 900;
+        state.suppressLocalEventsUntil = Date.now() + 1000;
+        state.ignoreSyncTickUntil = Date.now() + 1400;
         window.TTTogetherBridge?.applyRemotePlayback?.({
           paused: Boolean(msg.paused),
-          currentTime: compensatedTime,
-          seek: Boolean(msg.seek),
+          currentTime: exactTime,
+          seek: true,
         });
+        if (!msg.silent && msg.actorName) {
+          showToast(tt(msg.paused ? 'peerPaused' : 'peerResumed', { name: msg.actorName }));
+        }
         if (state.isHost) {
           transport.send({
             type: 'playback',
+            seq: state.syncSeq,
             paused: Boolean(msg.paused),
-            currentTime: msg.currentTime,
-            seek: Boolean(msg.seek),
+            currentTime: typeof msg.currentTime === 'number' ? msg.currentTime : null,
+            seek: true,
+            actorName: msg.actorName || state.peers.get(fromId)?.name || '',
+            silent: true,
           });
         }
         break;
@@ -1108,8 +1145,13 @@
 
       case 'sync_tick': {
         if (state.isHost || !msg.url) return;
+        // Never let an older in-flight sync_tick overwrite a fresh local pause/play!
+        if (Date.now() < state.ignoreSyncTickUntil) return;
+        if (typeof msg.seq === 'number' && msg.seq < state.syncSeq) return;
+        if (typeof msg.seq === 'number') state.syncSeq = msg.seq;
+
         const targetTime = typeof msg.currentTime === 'number'
-          ? (msg.paused ? msg.currentTime : msg.currentTime + 0.14)
+          ? (msg.paused ? msg.currentTime : msg.currentTime + 0.12)
           : null;
         state.lastKnownSync = {
           url: msg.url,
@@ -1131,11 +1173,11 @@
           applyRemoteVideo(video);
           break;
         }
-        state.suppressLocalEventsUntil = Date.now() + 700;
+        state.suppressLocalEventsUntil = Date.now() + 750;
         window.TTTogetherBridge?.applyRemotePlayback?.({
           paused: Boolean(msg.paused),
           currentTime: targetTime,
-          seek: false,
+          seek: Boolean(msg.paused),
         });
         break;
       }
@@ -1793,12 +1835,40 @@
       if (!state.connected || !transport) return;
       if (Date.now() < state.suppressLocalEventsUntil) return;
       if (!canPause()) return;
-      transport.send({
-        type: 'playback',
+      state.syncSeq += 1;
+      state.ignoreSyncTickUntil = Date.now() + 2400;
+      state.suppressLocalEventsUntil = Date.now() + 500;
+      state.lastKnownSync = {
+        url: state.nowPlaying?.url || null,
         paused: Boolean(paused),
         currentTime: typeof currentTime === 'number' ? currentTime : null,
-        seek: Boolean(seek),
+        receivedAt: Date.now(),
+      };
+      transport.send({
+        type: 'playback',
+        seq: state.syncSeq,
+        paused: Boolean(paused),
+        currentTime: typeof currentTime === 'number' ? currentTime : null,
+        seek: true,
+        actorName: getDisplayName(),
       });
+    },
+    onNativeMediaState: (paused, currentTime) => {
+      if (!state.connected || !transport) return;
+      if (Date.now() < state.suppressLocalEventsUntil) return;
+      if (!canPause()) {
+        // Revert unauthorized local pause/play so nobody can watch out of sync
+        if (state.lastKnownSync) {
+          state.suppressLocalEventsUntil = Date.now() + 700;
+          window.TTTogetherBridge?.applyRemotePlayback?.({
+            paused: Boolean(state.lastKnownSync.paused),
+            currentTime: state.lastKnownSync.currentTime,
+            seek: false,
+          });
+        }
+        return;
+      }
+      window.TTTogether.onLocalPlaybackChanged({ paused, currentTime, seek: true });
     },
     onLocalVideoEnded: () => {
       if (!state.connected) return false;
