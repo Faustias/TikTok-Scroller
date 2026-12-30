@@ -563,9 +563,9 @@
     });
   }
 
-  // Show corner resize arrow when cursor approaches a corner
+  // Show corner resize arrow only when cursor approaches that corner
   window.addEventListener('pointermove', (e) => {
-    const pad = 56;
+    const pad = 64;
     const w = window.innerWidth;
     const h = window.innerHeight;
     el.cornerTL?.classList.toggle('near', e.clientX <= pad && e.clientY <= pad);

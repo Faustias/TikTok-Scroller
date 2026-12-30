@@ -687,12 +687,27 @@ fn build_tiktok_clean_script(base_url: &str) -> String {
     const style = document.createElement('style');
     style.id = '__tt-clean-pip-css';
     style.textContent = `
-      html, body {
+      html {
+        margin: 0 !important;
+        padding: 14px !important;
+        width: 100vw !important;
+        height: 100vh !important;
+        box-sizing: border-box !important;
+        background: transparent !important;
+        overflow: hidden !important;
+        scrollbar-width: none !important;
+      }
+      body {
         margin: 0 !important;
         padding: 0 !important;
+        width: 100% !important;
+        height: 100% !important;
+        border-radius: 14px !important;
         background: #000 !important;
         overflow-x: hidden !important;
+        overflow-y: auto !important;
         scrollbar-width: none !important;
+        box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.14) !important;
       }
       ::-webkit-scrollbar { display: none !important; }
       body:not(.__tt-show-sidebar) [data-tt-sidebar="1"] {
@@ -745,8 +760,8 @@ fn build_tiktok_clean_script(base_url: &str) -> String {
       }
       #__tt-pip-top-bar {
         position: fixed;
-        top: 8px;
-        right: 8px;
+        top: 22px;
+        right: 22px;
         z-index: 2147483647;
         display: inline-flex;
         align-items: center;
@@ -804,31 +819,30 @@ fn build_tiktok_clean_script(base_url: &str) -> String {
       .__tt-corner-arrow {
         position: fixed;
         z-index: 2147483647;
-        width: 26px;
-        height: 26px;
-        border-radius: 8px;
+        width: 24px;
+        height: 24px;
+        border-radius: 7px;
         border: 1px solid rgba(255, 255, 255, 0.24);
-        background: rgba(17, 19, 27, 0.86);
+        background: rgba(17, 19, 27, 0.9);
         color: #e6ebf5;
-        font: 700 14px system-ui, sans-serif;
+        font: 700 13px system-ui, sans-serif;
         display: grid;
         place-items: center;
         opacity: 0;
         pointer-events: none;
         transition: opacity 0.14s ease, transform 0.14s ease;
       }
-      .__tt-corner-arrow.tl { top: 6px; left: 6px; }
-      .__tt-corner-arrow.tr { top: 6px; right: 6px; }
-      .__tt-corner-arrow.bl { bottom: 6px; left: 6px; }
-      .__tt-corner-arrow.br { bottom: 6px; right: 6px; }
-      .__tt-corner-arrow.near,
-      body.__tt-hold-active .__tt-corner-arrow {
+      .__tt-corner-arrow.tl { top: 0; left: 0; }
+      .__tt-corner-arrow.tr { top: 0; right: 0; }
+      .__tt-corner-arrow.bl { bottom: 0; left: 0; }
+      .__tt-corner-arrow.br { bottom: 0; right: 0; }
+      .__tt-corner-arrow.near {
         opacity: 1 !important;
       }
       #__tt-pip-sidebar-btn {
         position: fixed;
         top: 50%;
-        left: 6px;
+        left: 20px;
         transform: translateY(-50%);
         z-index: 2147483647;
         width: 24px;
@@ -848,7 +862,7 @@ fn build_tiktok_clean_script(base_url: &str) -> String {
         background: rgba(254, 44, 85, 0.85);
       }
       body.__tt-show-sidebar #__tt-pip-sidebar-btn {
-        left: 78px;
+        left: 92px;
       }
       body:hover #__tt-pip-top-bar,
       body:hover #__tt-pip-sidebar-btn,
@@ -1004,7 +1018,7 @@ fn build_tiktok_clean_script(base_url: &str) -> String {
       br: mkCorner('br', '↘'),
     };
     window.addEventListener('pointermove', (e) => {
-      const pad = 56;
+      const pad = 64;
       const w = window.innerWidth;
       const h = window.innerHeight;
       cornerEls.tl.classList.toggle('near', e.clientX <= pad && e.clientY <= pad);
