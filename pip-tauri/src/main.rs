@@ -320,11 +320,49 @@ mod win {
         let mut last_hold_active = false;
         let mut last_zoom: f64 = 1.0;
 
-        // Drag state: 0=none, 1=move, 2=resize, 3=free-pending, 4=free-move
+        // Drag state: 0=none, 1=move, 2=rmb-resize, 3=free-pending, 4=free-move, 5=TL, 6=TR, 7=BL, 8=BR corner resize
         let mut drag_mode = 0u8;
         let mut start_cur = POINT { x: 0, y: 0 };
         let mut start_rect = RECT { left: 0, top: 0, right: 0, bottom: 0 };
         let mut tick: u64 = 0;
+
+        let detect_corner = |cur: POINT, r: RECT| -> u8 {
+            let pad = 34;
+            let near_l = (cur.x - r.left).abs() <= pad;
+            let near_r = (cur.x - r.right).abs() <= pad;
+            let near_t = (cur.y - r.top).abs() <= pad;
+            let near_b = (cur.y - r.bottom).abs() <= pad;
+            if near_l && near_t { 5 }
+            else if near_r && near_t { 6 }
+            else if near_l && near_b { 7 }
+            else if near_r && near_b { 8 }
+            else { 0 }
+        };
+
+        let apply_corner_resize = |hwnd: HWND, mode: u8, cur: POINT, sc: POINT, sr: RECT| {
+            let dx = cur.x - sc.x;
+            let dy = cur.y - sc.y;
+            let start_h = (sr.bottom - sr.top).max(1);
+            let delta_h = match mode {
+                5 => -dy - ((dx as f64) * (16.0 / 9.0)).round() as i32, // TL
+                6 => -dy + ((dx as f64) * (16.0 / 9.0)).round() as i32, // TR
+                7 => dy - ((dx as f64) * (16.0 / 9.0)).round() as i32,  // BL
+                _ => dy + ((dx as f64) * (16.0 / 9.0)).round() as i32,  // BR
+            };
+            let new_h = (start_h + delta_h).clamp(240, 1200);
+            let new_w = ((new_h as f64) * (9.0 / 16.0)).round() as i32;
+            let new_x = match mode {
+                5 | 7 => sr.right - new_w,
+                _ => sr.left,
+            };
+            let new_y = match mode {
+                5 | 6 => sr.bottom - new_h,
+                _ => sr.top,
+            };
+            unsafe {
+                SetWindowPos(hwnd, HWND_TOPMOST, new_x, new_y, new_w, new_h, SWP_NOACTIVATE);
+            }
+        };
 
         let hook_tid = spawn_mouse_hook_thread();
         let mut last_wheel_tick: u64 = 0;
@@ -397,7 +435,8 @@ mod win {
                                 && cur.y >= r.top - 24
                                 && cur.y <= r.bottom + 24
                             {
-                                drag_mode = if rmb { 2 } else { 1 };
+                                let corner = if lmb { detect_corner(cur, r) } else { 0 };
+                                drag_mode = if rmb { 2 } else if corner != 0 { corner } else { 1 };
                                 start_cur = cur;
                                 start_rect = r;
                             }
@@ -424,6 +463,12 @@ mod win {
                         } else {
                             drag_mode = 0;
                         }
+                    } else if (5..=8).contains(&drag_mode) {
+                        if lmb {
+                            apply_corner_resize(hwnd, drag_mode, cur, start_cur, start_rect);
+                        } else {
+                            drag_mode = 0;
+                        }
                     }
                 } else {
                     if temp_unlocked {
@@ -437,15 +482,27 @@ mod win {
                     if !last_locked {
                         if drag_mode == 0 && lmb {
                             let mut r = RECT { left: 0, top: 0, right: 0, bottom: 0 };
-                            if GetWindowRect(hwnd, &mut r) != 0
-                                && cur.x >= r.left
-                                && cur.x <= r.right
-                                && cur.y >= r.top + 44
-                                && cur.y <= r.bottom - 54
-                            {
-                                drag_mode = 3;
-                                start_cur = cur;
-                                start_rect = r;
+                            if GetWindowRect(hwnd, &mut r) != 0 {
+                                let corner = detect_corner(cur, r);
+                                if corner != 0 {
+                                    drag_mode = corner;
+                                    start_cur = cur;
+                                    start_rect = r;
+                                } else if cur.x >= r.left
+                                    && cur.x <= r.right
+                                    && cur.y >= r.top + 44
+                                    && cur.y <= r.bottom - 54
+                                {
+                                    drag_mode = 3;
+                                    start_cur = cur;
+                                    start_rect = r;
+                                }
+                            }
+                        } else if (5..=8).contains(&drag_mode) {
+                            if lmb {
+                                apply_corner_resize(hwnd, drag_mode, cur, start_cur, start_rect);
+                            } else {
+                                drag_mode = 0;
                             }
                         } else if drag_mode == 3 {
                             if !lmb {
@@ -489,7 +546,7 @@ mod win {
                     }
                 }
 
-                if is_tiktok_site && has_rect && (tick % 6 == 0 || drag_mode == 2) {
+                if is_tiktok_site && has_rect && (tick % 6 == 0 || drag_mode == 2 || (5..=8).contains(&drag_mode)) {
                     let sf = webview.scale_factor().unwrap_or(1.0).max(0.5);
                     let logical_w = ((wr.right - wr.left) as f64) / sf;
                     let desired_zoom = if logical_w < 560.0 {
@@ -620,6 +677,7 @@ fn build_tiktok_clean_script(base_url: &str) -> String {
   const BASE = '__BASE_URL__';
   let autoScroll = true;
   let autoSkipEndedLives = true;
+  let dynOpacityEnabled = false;
   let isLocked = false;
   let showSidebar = false;
   let liveSkipCooldownUntil = 0;
@@ -685,48 +743,87 @@ fn build_tiktok_clean_script(base_url: &str) -> String {
         opacity: 1;
         transform: translate(-50%, -50%) scale(1);
       }
-      #__tt-pip-lock {
+      #__tt-pip-top-bar {
         position: fixed;
         top: 8px;
-        right: 42px;
+        right: 8px;
         z-index: 2147483647;
-        height: 26px;
-        padding: 0 9px;
-        border-radius: 8px;
-        border: 1px solid rgba(255, 255, 255, 0.22);
-        background: rgba(17, 19, 27, 0.8);
+        display: inline-flex;
+        align-items: center;
+        gap: 5px;
+        padding: 4px 5px;
+        border-radius: 10px;
+        border: 1px solid rgba(255, 255, 255, 0.16);
+        background: rgba(15, 17, 25, 0.8);
+        backdrop-filter: blur(12px);
+        opacity: 0;
+        transition: opacity 0.15s;
+      }
+      #__tt-pip-opacity {
+        width: 58px;
+        height: 4px;
+        accent-color: #fe2c55;
+        cursor: pointer;
+      }
+      #__tt-pip-dyn-btn,
+      #__tt-pip-lock,
+      #__tt-pip-close {
+        height: 24px;
+        padding: 0 7px;
+        border-radius: 7px;
+        border: 1px solid rgba(255, 255, 255, 0.18);
+        background: rgba(255, 255, 255, 0.08);
         color: #fff;
         font: 700 11px system-ui, sans-serif;
         cursor: pointer;
         display: inline-flex;
         align-items: center;
-        gap: 4px;
-        opacity: 0;
-        transition: opacity 0.15s, background 0.15s, border-color 0.15s;
+        justify-content: center;
+        gap: 3px;
+        transition: background 0.15s, border-color 0.15s, color 0.15s;
       }
-      #__tt-pip-lock:hover {
-        background: rgba(254, 44, 85, 0.88);
+      #__tt-pip-close {
+        width: 24px;
+        padding: 0;
+        font-size: 12px;
+      }
+      #__tt-pip-dyn-btn[aria-pressed="true"] {
+        background: rgba(37, 244, 238, 0.22);
+        border-color: rgba(37, 244, 238, 0.65);
+        color: #25f4ee;
+      }
+      #__tt-pip-lock:hover,
+      #__tt-pip-close:hover {
+        background: rgba(254, 44, 85, 0.85);
         border-color: rgba(254, 44, 85, 0.95);
       }
       body.__tt-locked #__tt-pip-lock {
         background: rgba(254, 44, 85, 0.86);
         border-color: rgba(254, 44, 85, 0.95);
       }
-      #__tt-pip-close {
+      .__tt-corner-arrow {
         position: fixed;
-        top: 8px;
-        right: 8px;
         z-index: 2147483647;
         width: 26px;
         height: 26px;
         border-radius: 8px;
-        border: 1px solid rgba(255, 255, 255, 0.22);
-        background: rgba(17, 19, 27, 0.8);
-        color: #fff;
-        font: 700 13px system-ui, sans-serif;
-        cursor: pointer;
+        border: 1px solid rgba(255, 255, 255, 0.24);
+        background: rgba(17, 19, 27, 0.86);
+        color: #e6ebf5;
+        font: 700 14px system-ui, sans-serif;
+        display: grid;
+        place-items: center;
         opacity: 0;
-        transition: opacity 0.15s;
+        pointer-events: none;
+        transition: opacity 0.14s ease, transform 0.14s ease;
+      }
+      .__tt-corner-arrow.tl { top: 6px; left: 6px; }
+      .__tt-corner-arrow.tr { top: 6px; right: 6px; }
+      .__tt-corner-arrow.bl { bottom: 6px; left: 6px; }
+      .__tt-corner-arrow.br { bottom: 6px; right: 6px; }
+      .__tt-corner-arrow.near,
+      body.__tt-hold-active .__tt-corner-arrow {
+        opacity: 1 !important;
       }
       #__tt-pip-sidebar-btn {
         position: fixed;
@@ -753,11 +850,9 @@ fn build_tiktok_clean_script(base_url: &str) -> String {
       body.__tt-show-sidebar #__tt-pip-sidebar-btn {
         left: 78px;
       }
-      body:hover #__tt-pip-close,
-      body:hover #__tt-pip-lock,
+      body:hover #__tt-pip-top-bar,
       body:hover #__tt-pip-sidebar-btn,
-      body.__tt-hold-active #__tt-pip-close,
-      body.__tt-hold-active #__tt-pip-lock,
+      body.__tt-hold-active #__tt-pip-top-bar,
       body.__tt-hold-active #__tt-pip-sidebar-btn { opacity: 1 !important; }
       /* Pure-video Lock mode: hide every UI element that is NOT video/canvas and does NOT contain video/canvas.
          Never sets opacity:0 or visibility:hidden on video ancestors, so Chromium GPU compositor never culls <video>! */
@@ -805,16 +900,62 @@ fn build_tiktok_clean_script(base_url: &str) -> String {
   };
 
   let lockBtnEl = null;
+  let dynBtnEl = null;
+  let opacityEl = null;
+  let cornerEls = {};
   const updateLockBtnUI = () => {
     if (!lockBtnEl) return;
-    lockBtnEl.textContent = isLocked ? '🔒 LOCKED' : '🔓 Lock';
+    lockBtnEl.textContent = isLocked ? '🔒' : '🔓';
     lockBtnEl.title = isLocked ? 'Unlock PiP' : 'Lock PiP (click-through)';
+  };
+  const updateDynBtnUI = () => {
+    if (!dynBtnEl) return;
+    dynBtnEl.setAttribute('aria-pressed', dynOpacityEnabled ? 'true' : 'false');
+    dynBtnEl.title = dynOpacityEnabled ? 'Dynamic Opacity: ON' : 'Dynamic Opacity: OFF';
   };
 
   const ensureHud = () => {
     if (!document.body || document.getElementById('__tt-pip-flash')) return;
     flashEl = document.createElement('div');
     flashEl.id = '__tt-pip-flash';
+
+    const topBar = document.createElement('div');
+    topBar.id = '__tt-pip-top-bar';
+
+    dynBtnEl = document.createElement('button');
+    dynBtnEl.id = '__tt-pip-dyn-btn';
+    dynBtnEl.type = 'button';
+    dynBtnEl.textContent = '◐ Dyn';
+    updateDynBtnUI();
+    dynBtnEl.onclick = (e) => {
+      e.stopPropagation();
+      dynOpacityEnabled = !dynOpacityEnabled;
+      updateDynBtnUI();
+      fetch(BASE + '/api/doomscroll/config', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ dynamicOpacity: { enabled: dynOpacityEnabled } }),
+      }).catch(() => {});
+      flash(dynOpacityEnabled ? '◐ Dynamic Opacity ON' : '◐ Dynamic Opacity OFF');
+    };
+
+    opacityEl = document.createElement('input');
+    opacityEl.id = '__tt-pip-opacity';
+    opacityEl.type = 'range';
+    opacityEl.min = '0.15';
+    opacityEl.max = '1';
+    opacityEl.step = '0.05';
+    opacityEl.value = '0.9';
+    opacityEl.title = 'PiP Opacity';
+    opacityEl.oninput = (e) => {
+      e.stopPropagation();
+      fetch(BASE + '/api/doomscroll/config', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ opacity: Number(opacityEl.value) }),
+      }).catch(() => {});
+    };
+
     lockBtnEl = document.createElement('button');
     lockBtnEl.id = '__tt-pip-lock';
     lockBtnEl.type = 'button';
@@ -827,6 +968,7 @@ fn build_tiktok_clean_script(base_url: &str) -> String {
         body: JSON.stringify({ command: 'toggleLock' }),
       }).catch(() => {});
     };
+
     const closeBtn = document.createElement('button');
     closeBtn.id = '__tt-pip-close';
     closeBtn.type = 'button';
@@ -835,6 +977,9 @@ fn build_tiktok_clean_script(base_url: &str) -> String {
       e.stopPropagation();
       fetch(BASE + '/api/doomscroll/close', { method: 'POST' }).catch(() => {});
     };
+
+    topBar.append(dynBtnEl, opacityEl, lockBtnEl, closeBtn);
+
     sidebarBtn = document.createElement('button');
     sidebarBtn.id = '__tt-pip-sidebar-btn';
     sidebarBtn.type = 'button';
@@ -845,7 +990,33 @@ fn build_tiktok_clean_script(base_url: &str) -> String {
       showSidebar = !showSidebar;
       updateSidebarUI();
     };
-    document.body.append(flashEl, lockBtnEl, closeBtn, sidebarBtn);
+
+    const mkCorner = (cls, sym) => {
+      const d = document.createElement('div');
+      d.className = '__tt-corner-arrow ' + cls;
+      d.textContent = sym;
+      return d;
+    };
+    cornerEls = {
+      tl: mkCorner('tl', '↖'),
+      tr: mkCorner('tr', '↗'),
+      bl: mkCorner('bl', '↙'),
+      br: mkCorner('br', '↘'),
+    };
+    window.addEventListener('pointermove', (e) => {
+      const pad = 56;
+      const w = window.innerWidth;
+      const h = window.innerHeight;
+      cornerEls.tl.classList.toggle('near', e.clientX <= pad && e.clientY <= pad);
+      cornerEls.tr.classList.toggle('near', e.clientX >= w - pad && e.clientY <= pad);
+      cornerEls.bl.classList.toggle('near', e.clientX <= pad && e.clientY >= h - pad);
+      cornerEls.br.classList.toggle('near', e.clientX >= w - pad && e.clientY >= h - pad);
+    });
+    window.addEventListener('pointerleave', () => {
+      Object.values(cornerEls).forEach((c) => c.classList.remove('near'));
+    });
+
+    document.body.append(flashEl, topBar, sidebarBtn, cornerEls.tl, cornerEls.tr, cornerEls.bl, cornerEls.br);
   };
 
   // Dynamically tag TikTok's left sidebar & main feed container (resilient to hashed CSS class names)
@@ -1042,6 +1213,9 @@ fn build_tiktok_clean_script(base_url: &str) -> String {
         const st = JSON.parse(ev.data);
         autoScroll = Boolean(st.config?.autoScroll ?? true);
         autoSkipEndedLives = Boolean(st.config?.autoSkipEndedLives ?? true);
+        dynOpacityEnabled = Boolean(st.config?.dynamicOpacity?.enabled ?? false);
+        if (opacityEl && st.config?.opacity != null) opacityEl.value = String(st.config.opacity);
+        updateDynBtnUI();
         isLocked = Boolean(st.locked);
         document.body?.classList.toggle('__tt-locked', isLocked);
         updateLockBtnUI();

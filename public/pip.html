@@ -28,16 +28,23 @@
     <!-- Center feedback flash (visible even when Locked) -->
     <div class="pip-flash" id="pipFlash" aria-live="polite"></div>
 
+    <!-- Corner Resize Arrows (visible when holding bind or hovering near a corner) -->
+    <div class="pip-corner-arrow tl" id="pipCornerTL">↖</div>
+    <div class="pip-corner-arrow tr" id="pipCornerTR">↗</div>
+    <div class="pip-corner-arrow bl" id="pipCornerBL">↙</div>
+    <div class="pip-corner-arrow br" id="pipCornerBR">↘</div>
+
     <!-- Top Hover Bar (revealed on hover or while holding drag bind in Lock mode) -->
     <div class="pip-hud pip-hud-top" id="pipHudTop">
       <div class="pip-bar-glass pip-top-bar">
         <span class="pip-source-badge" id="pipSourceBadge">For You</span>
         <div class="pip-top-controls">
-          <input type="range" id="pipOpacitySlider" class="pip-opacity-slider" min="0.2" max="1" step="0.05" value="0.9" title="Opacity">
           <button type="button" class="pip-chip" id="pipAutoBtn" title="Auto-scroll" aria-pressed="true">Auto</button>
+          <button type="button" class="pip-chip" id="pipDynBtn" title="Dynamic Opacity" aria-pressed="false">◐ Dyn</button>
           <button type="button" class="pip-chip pip-icon-chip" id="pipOpenAppBtn" title="Open in TT Scroller">
             <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/><polyline points="15 3 21 3 21 9"/><line x1="10" y1="14" x2="21" y2="3"/></svg>
           </button>
+          <input type="range" id="pipOpacitySlider" class="pip-opacity-slider" min="0.15" max="1" step="0.05" value="0.9" title="Opacity">
           <button type="button" class="pip-chip pip-icon-chip" id="pipLockBtn" title="Lock / Unlock">🔓</button>
           <button type="button" class="pip-chip pip-icon-chip pip-close-chip" id="pipCloseBtn" title="Close PiP">✕</button>
         </div>

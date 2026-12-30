@@ -16,9 +16,14 @@
     sourceBadge: document.getElementById('pipSourceBadge'),
     opacitySlider: document.getElementById('pipOpacitySlider'),
     autoBtn: document.getElementById('pipAutoBtn'),
+    dynBtn: document.getElementById('pipDynBtn'),
     openAppBtn: document.getElementById('pipOpenAppBtn'),
     lockBtn: document.getElementById('pipLockBtn'),
     closeBtn: document.getElementById('pipCloseBtn'),
+    cornerTL: document.getElementById('pipCornerTL'),
+    cornerTR: document.getElementById('pipCornerTR'),
+    cornerBL: document.getElementById('pipCornerBL'),
+    cornerBR: document.getElementById('pipCornerBR'),
     author: document.getElementById('pipAuthor'),
     indexBadge: document.getElementById('pipIndexBadge'),
     caption: document.getElementById('pipCaption'),
@@ -546,6 +551,32 @@
     }).catch(() => {});
   });
 
+  if (el.dynBtn) {
+    el.dynBtn.addEventListener('click', async (e) => {
+      e.stopPropagation();
+      const nextVal = !(state.config.dynamicOpacity?.enabled);
+      await apiJson('/api/doomscroll/config', {
+        method: 'PATCH',
+        body: JSON.stringify({ dynamicOpacity: { enabled: nextVal } }),
+      }).catch(() => {});
+      flash(nextVal ? '◐ Dynamic Opacity ON' : '◐ Dynamic Opacity OFF');
+    });
+  }
+
+  // Show corner resize arrow when cursor approaches a corner
+  window.addEventListener('pointermove', (e) => {
+    const pad = 56;
+    const w = window.innerWidth;
+    const h = window.innerHeight;
+    el.cornerTL?.classList.toggle('near', e.clientX <= pad && e.clientY <= pad);
+    el.cornerTR?.classList.toggle('near', e.clientX >= w - pad && e.clientY <= pad);
+    el.cornerBL?.classList.toggle('near', e.clientX <= pad && e.clientY >= h - pad);
+    el.cornerBR?.classList.toggle('near', e.clientX >= w - pad && e.clientY >= h - pad);
+  });
+  window.addEventListener('pointerleave', () => {
+    [el.cornerTL, el.cornerTR, el.cornerBL, el.cornerBR].forEach((c) => c?.classList.remove('near'));
+  });
+
   if (el.openAppBtn) {
     el.openAppBtn.addEventListener('click', async (e) => {
       e.stopPropagation();
@@ -612,6 +643,9 @@
     state.config = { ...state.config, ...(data.config || {}) };
     el.opacitySlider.value = String(state.config.opacity ?? 0.9);
     el.autoBtn.setAttribute('aria-pressed', state.config.autoScroll ? 'true' : 'false');
+    if (el.dynBtn) {
+      el.dynBtn.setAttribute('aria-pressed', state.config.dynamicOpacity?.enabled ? 'true' : 'false');
+    }
     el.video.loop = !state.config.autoScroll;
     if (el.photoAudio) el.photoAudio.loop = !state.config.autoScroll;
     syncPhotoAutoTimer();

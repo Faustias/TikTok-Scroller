@@ -198,6 +198,38 @@ body {
   transform: scale(1);
 }
 
+/* Corner Resize Arrows */
+.pip-corner-arrow {
+  position: fixed;
+  z-index: 9;
+  width: 26px;
+  height: 26px;
+  border-radius: 8px;
+  border: 1px solid rgba(255, 255, 255, 0.24);
+  background: rgba(17, 19, 27, 0.86);
+  color: #e6ebf5;
+  font: 700 14px system-ui, sans-serif;
+  display: grid;
+  place-items: center;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.14s ease;
+}
+
+.pip-corner-arrow.tl { top: 6px; left: 6px; }
+.pip-corner-arrow.tr { top: 6px; right: 6px; }
+.pip-corner-arrow.bl { bottom: 6px; left: 6px; }
+.pip-corner-arrow.br { bottom: 6px; right: 6px; }
+
+.pip-corner-arrow.near,
+body.__tt-hold-active .pip-corner-arrow {
+  opacity: 1 !important;
+}
+
+body.__tt-locked:not(.__tt-hold-active) .pip-corner-arrow {
+  opacity: 0 !important;
+}
+
 /* Floating Glass HUD */
 .pip-hud {
   position: absolute;
