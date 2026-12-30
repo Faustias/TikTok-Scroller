@@ -10,24 +10,18 @@ body {
   padding: 0;
   width: 100%;
   height: 100%;
-  background: transparent;
+  background: #000;
   color: #f4f6fb;
   font-family: 'Segoe UI', system-ui, -apple-system, sans-serif;
   overflow: hidden;
   user-select: none;
 }
 
-body {
-  padding: 14px;
-}
-
 .pip-shell {
   position: relative;
-  width: 100%;
-  height: 100%;
+  width: 100vw;
+  height: 100vh;
   background: #000;
-  border-radius: 14px;
-  border: 1px solid rgba(255, 255, 255, 0.14);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -222,10 +216,10 @@ body {
   transition: opacity 0.14s ease;
 }
 
-.pip-corner-arrow.tl { top: 0; left: 0; }
-.pip-corner-arrow.tr { top: 0; right: 0; }
-.pip-corner-arrow.bl { bottom: 0; left: 0; }
-.pip-corner-arrow.br { bottom: 0; right: 0; }
+.pip-corner-arrow.tl { top: 6px; left: 6px; }
+.pip-corner-arrow.tr { top: 6px; right: 6px; }
+.pip-corner-arrow.bl { bottom: 6px; left: 6px; }
+.pip-corner-arrow.br { bottom: 6px; right: 6px; }
 
 .pip-corner-arrow.near {
   opacity: 1 !important;
