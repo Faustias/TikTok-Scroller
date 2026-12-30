@@ -1666,6 +1666,7 @@ fn main() {
       }};
     }}
     let lastUrl = '', lastPaused = null, lastPushAt = 0, lastCmdId = 0, suppressReportUntil = 0;
+    if (typeof window.__ttStageHidden === 'undefined') window.__ttStageHidden = true;
     const findActiveVideo = () => {{
       const vids = Array.from(document.querySelectorAll('video'));
       let best = null, bestScore = -1e9;
@@ -1714,7 +1715,7 @@ fn main() {
       return null;
     }};
     const extractInfo = (v) => {{
-      if (v && v.__ttCachedInfo && v.__ttCachedInfo.url) return v.__ttCachedInfo;
+      if (v && v.currentSrc && v.__ttCachedSrc === v.currentSrc && v.__ttCachedInfo && v.__ttCachedInfo.url) return v.__ttCachedInfo;
       const box = v ? (v.closest('[data-e2e="recommend-list-item-container"], article, [class*="DivItemContainer"]') || document) : document;
       let url = /\/(video|photo)\/\d+/i.test(location.href) ? location.href.split('?')[0] : '';
       if (!url) {{
@@ -1760,11 +1761,11 @@ fn main() {
         if (vidId) url = `https://www.tiktok.com/@${{author || 'i'}}/video/${{vidId}}`;
       }}
       const res = {{ url, author, title }};
-      if (v && url) v.__ttCachedInfo = res;
+      if (v && url && v.currentSrc) {{ v.__ttCachedSrc = v.currentSrc; v.__ttCachedInfo = res; }}
       return res;
     }};
     setInterval(() => {{
-      if (document.visibilityState !== 'visible') return;
+      if (window.__ttStageHidden || document.visibilityState !== 'visible') return;
       const v = findActiveVideo();
       if (!v) return;
       const info = extractInfo(v);
@@ -1804,7 +1805,7 @@ fn main() {
       }}
     }}, 750);
     setInterval(() => {{
-      if (document.visibilityState !== 'visible') return;
+      if (window.__ttStageHidden || document.visibilityState !== 'visible') return;
       fetch(`${{BASE}}/api/together/tiktok-live-cmd?since=${{lastCmdId}}`)
         .then((r) => r.ok ? r.json() : null)
         .then((d) => {{
@@ -1935,9 +1936,10 @@ fn main() {
                                         let _ = tt_ctrl.set_position(tauri::LogicalPosition::new(x, y));
                                         let _ = tt_ctrl.set_size(tauri::LogicalSize::new(w.max(200.0), h.max(200.0)));
                                     }
+                                    let _ = tt_ctrl.eval("window.__ttStageHidden=false;");
                                     let _ = tt_ctrl.show();
                                 } else if path.starts_with("/tiktok-hide") {
-                                    let _ = tt_ctrl.eval("document.querySelectorAll('video').forEach(v=>{try{v.pause();}catch{}});");
+                                    let _ = tt_ctrl.eval("window.__ttStageHidden=true;document.querySelectorAll('video').forEach(v=>{try{v.pause();}catch{}});");
                                     let _ = tt_ctrl.hide();
                                 } else if path.starts_with("/tiktok-pip") {
                                     let js = format!(
