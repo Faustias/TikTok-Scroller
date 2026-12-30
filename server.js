@@ -2561,7 +2561,7 @@ const server = http.createServer(async (req, res) => {
             currentTime: typeof body.currentTime === 'number' && Number.isFinite(body.currentTime) ? body.currentTime : 0,
             updatedAt: Date.now(),
           };
-          broadcastDoomEvent('together-live', togetherLiveState);
+          broadcastDoom('together-live', togetherLiveState);
         }
         return sendJson(res, 200, { ok: true });
       }
