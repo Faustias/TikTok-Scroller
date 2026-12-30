@@ -2541,9 +2541,10 @@ const server = http.createServer(async (req, res) => {
     // TikTok.com For You (Account) <-> TikTok Together live sync bridge
     if (pathname === '/api/together/tiktok-live-state') {
       if (req.method === 'GET') {
-        return sendJson(res, 200, { state: togetherLiveState });
+        return sendJson(res, 200, { state: togetherLiveState, cmdHits: togetherLiveCmdHits, stateHits: togetherLiveStateHits });
       }
       if (req.method === 'POST') {
+        togetherLiveStateHits += 1;
         const body = await readJsonBody(req);
         if (body && typeof body.url === 'string' && /^https?:\/\//i.test(body.url)) {
           togetherLiveState = {
@@ -2581,6 +2582,7 @@ const server = http.createServer(async (req, res) => {
         return sendJson(res, 200, { ok: true, id: togetherLiveCmdSeq });
       }
       if (req.method === 'GET') {
+        togetherLiveCmdHits += 1;
         const since = Number(urlObj.searchParams.get('since')) || 0;
         const cmds = togetherLiveCmdQueue.filter((c) => c.id > since && Date.now() - c.ts < 8000);
         return sendJson(res, 200, { latestId: togetherLiveCmdSeq, commands: cmds });
@@ -2621,6 +2623,8 @@ const server = http.createServer(async (req, res) => {
 // ---------------------------------------------------------------------------
 let togetherLiveState = null;
 let togetherLiveCmdSeq = 0;
+let togetherLiveCmdHits = 0;
+let togetherLiveStateHits = 0;
 const togetherLiveCmdQueue = [];
 const LAN_RELAY_PORT = 47833;
 let lanRelayServer = null;

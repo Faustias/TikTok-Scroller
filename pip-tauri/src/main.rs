@@ -1680,22 +1680,35 @@ fn main() {
       }}
       return best;
     }};
-    const findIdInFiber = (node) => {{
+    const findIdInFiber = (startNode) => {{
       try {{
-        const rk = Object.keys(node).find((k) => k.startsWith('__reactFiber'));
-        if (!rk) return null;
-        let f = node[rk];
-        for (let i = 0; i < 30 && f; i++, f = f.return) {{
-          const props = f.memoizedProps;
-          if (!props || typeof props !== 'object') continue;
-          const cands = [props.item, props.videoData, props.data, props.itemStruct, props.itemInfo?.itemStruct, props];
-          for (const c of cands) {{
-            if (!c || typeof c !== 'object') continue;
-            const cid = String(c.id || c.aweme_id || c.itemId || c.video?.id || '');
-            if (/^[678]\d{{17,19}}$/.test(cid)) {{
-              return {{ id: cid, author: String(c.author?.uniqueId || c.authorName || '') }};
+        let node = startNode;
+        let rk = null;
+        for (let up = 0; up < 12 && node && !rk; up++) {{
+          rk = Object.keys(node).find((k) => k.startsWith('__reactFiber'));
+          if (!rk) node = node.parentElement;
+        }}
+        if (!rk || !node) return null;
+        const scanObj = (obj, depth) => {{
+          if (!obj || typeof obj !== 'object' || depth > 2) return null;
+          for (const [k, val] of Object.entries(obj)) {{
+            if (typeof val === 'string' || typeof val === 'number') {{
+              const s = String(val);
+              if (/^[678]\d{{17,19}}$/.test(s) && /id$/i.test(k)) {{
+                const auth = obj.author?.uniqueId || obj.authorName || obj.uniqueId || '';
+                return {{ id: s, author: String(auth) }};
+              }}
+            }} else if (val && typeof val === 'object' && depth < 2 && !Array.isArray(val) && !(val instanceof Node) && k !== 'children' && k !== '_owner' && k !== 'return' && k !== 'child' && k !== 'sibling') {{
+              const sub = scanObj(val, depth + 1);
+              if (sub) return sub;
             }}
           }}
+          return null;
+        }};
+        let f = node[rk];
+        for (let i = 0; i < 35 && f; i++, f = f.return) {{
+          const hit = scanObj(f.memoizedProps, 0);
+          if (hit) return hit;
         }}
       }} catch {{}}
       return null;
@@ -1725,14 +1738,14 @@ fn main() {
         }}
         let cur = v;
         for (let i = 0; i < 16 && cur && !vidId; i++) {{
-          const idAttr = (cur.id || '') + ' ' + (cur.getAttribute?.('data-e2e-vid') || '') + ' ' + (cur.getAttribute?.('data-item-id') || '');
-          const m = idAttr.match(idRe);
+          const tagHead = (cur.outerHTML || '').slice(0, 400);
+          const m = tagHead.match(idRe);
           if (m) vidId = m[1];
           cur = cur.parentElement;
         }}
         if (!vidId) {{
-          const xg = box.querySelector('[id*="xgwrapper"], [id*="video"]');
-          const m = (xg?.id || '').match(idRe);
+          const xg = box.querySelector('[id*="xgwrapper"], [id*="video"], [data-e2e-vid]');
+          const m = ((xg?.id || '') + ' ' + (xg?.getAttribute?.('data-e2e-vid') || '')).match(idRe);
           if (m) vidId = m[1];
         }}
         if (!vidId && feedItems.length > 0 && (author || title)) {{
