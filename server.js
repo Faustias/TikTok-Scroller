@@ -2540,6 +2540,12 @@ const server = http.createServer(async (req, res) => {
 
     // TikTok.com For You (Account) <-> TikTok Together live sync bridge
     if (pathname === '/api/together/tiktok-live-state') {
+      setCorsForImport(req, res);
+      if (req.method === 'OPTIONS') {
+        res.writeHead(204);
+        res.end();
+        return;
+      }
       if (req.method === 'GET') {
         return sendJson(res, 200, { state: togetherLiveState, cmdHits: togetherLiveCmdHits, stateHits: togetherLiveStateHits });
       }
@@ -2562,6 +2568,12 @@ const server = http.createServer(async (req, res) => {
     }
 
     if (pathname === '/api/together/tiktok-live-cmd') {
+      setCorsForImport(req, res);
+      if (req.method === 'OPTIONS') {
+        res.writeHead(204);
+        res.end();
+        return;
+      }
       if (req.method === 'POST') {
         const body = await readJsonBody(req);
         if (body && typeof body.cmd === 'string') {
