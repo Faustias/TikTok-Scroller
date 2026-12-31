@@ -1764,6 +1764,21 @@ fn main() {
       if (v && url && v.currentSrc) {{ v.__ttCachedSrc = v.currentSrc; v.__ttCachedInfo = res; }}
       return res;
     }};
+    document.addEventListener('visibilitychange', () => {{
+      if (document.visibilityState !== 'visible') return;
+      const v = findActiveVideo();
+      if (!v || v.paused) return;
+      v.style.transform = 'translateZ(0.01px)';
+      requestAnimationFrame(() => {{ v.style.transform = ''; }});
+      const before = v.getVideoPlaybackQuality?.()?.totalVideoFrames ?? -1;
+      setTimeout(() => {{
+        if (document.visibilityState !== 'visible' || v.paused) return;
+        const after = v.getVideoPlaybackQuality?.()?.totalVideoFrames ?? -1;
+        if (before >= 0 && after === before) {{
+          try {{ const t = v.currentTime; v.pause(); v.currentTime = Math.max(0, t - 0.02); v.play().catch(() => {{}}); }} catch {{}}
+        }}
+      }}, 450);
+    }});
     setInterval(() => {{
       if (window.__ttStageHidden || document.visibilityState !== 'visible') return;
       const v = findActiveVideo();

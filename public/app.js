@@ -1863,20 +1863,120 @@
     showVideoError(t('decodeError'), video?.url);
   });
 
-  // Lightweight stall auto-recovery watchdog: unsticks frozen CDN range requests automatically
+  // Lightweight stall & frozen-frame auto-recovery watchdog:
+  // Detects BOTH stalled streams (time stopped) AND frozen video surfaces (audio/time playing, 0 new painted frames after minimize/seek!)
   let stallLastTime = -1;
   let stallTicks = 0;
+  let lastPaintedFrames = -1;
+  let frozenFrameTicks = 0;
+  let hardReloadCooldownUntil = 0;
+
+  function forceVideoCompositorRepaint() {
+    el.videoPlayer.style.transform = 'translateZ(0.01px)';
+    requestAnimationFrame(() => {
+      el.videoPlayer.style.transform = '';
+    });
+  }
+
+  function recoverFrozenVideoFrame(hardReload = false) {
+    const v = el.videoPlayer;
+    if (!v || !v.getAttribute('src') || state.mediaMode !== 'video') return;
+    const wasPaused = v.paused;
+    const savedTime = Number.isFinite(v.currentTime) ? v.currentTime : 0;
+    forceVideoCompositorRepaint();
+    if (hardReload && Date.now() >= hardReloadCooldownUntil) {
+      hardReloadCooldownUntil = Date.now() + 6000;
+      const curSrc = v.getAttribute('src');
+      v.pause();
+      v.src = curSrc;
+      v.load();
+      const onLoaded = () => {
+        v.removeEventListener('loadedmetadata', onLoaded);
+        try {
+          const dur = v.duration;
+          v.currentTime = Number.isFinite(dur) && dur > 0 ? Math.min(Math.max(0, savedTime), Math.max(0, dur - 0.15)) : savedTime;
+        } catch {}
+        if (!wasPaused) v.play().catch(() => {});
+      };
+      v.addEventListener('loadedmetadata', onLoaded);
+      return;
+    }
+    try {
+      v.pause();
+      v.currentTime = Math.max(0, savedTime - 0.02);
+      if (!wasPaused) v.play().catch(() => {});
+    } catch {}
+  }
+
+  // Re-kick GPU video surface when restoring from minimize or switching back to this tab
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible' && state.mediaMode === 'video' && el.videoPlayer.getAttribute('src')) {
+      forceVideoCompositorRepaint();
+      if (!el.videoPlayer.paused) {
+        const before = el.videoPlayer.getVideoPlaybackQuality?.()?.totalVideoFrames ?? -1;
+        setTimeout(() => {
+          if (document.visibilityState !== 'visible' || el.videoPlayer.paused || state.mediaMode !== 'video') return;
+          const after = el.videoPlayer.getVideoPlaybackQuality?.()?.totalVideoFrames ?? -1;
+          if (before >= 0 && after === before) {
+            recoverFrozenVideoFrame(false);
+          }
+        }, 450);
+      }
+    }
+  });
+
+  window.addEventListener('focus', () => {
+    if (state.mediaMode === 'video' && el.videoPlayer.getAttribute('src') && !el.videoPlayer.paused) {
+      forceVideoCompositorRepaint();
+    }
+  });
+
+  el.videoPlayer.addEventListener('seeked', () => {
+    if (state.mediaMode !== 'video' || el.videoPlayer.paused) return;
+    forceVideoCompositorRepaint();
+    const before = el.videoPlayer.getVideoPlaybackQuality?.()?.totalVideoFrames ?? -1;
+    setTimeout(() => {
+      if (el.videoPlayer.paused || state.mediaMode !== 'video' || state.isSeeking) return;
+      const after = el.videoPlayer.getVideoPlaybackQuality?.()?.totalVideoFrames ?? -1;
+      if (before >= 0 && after === before) {
+        recoverFrozenVideoFrame(false);
+      }
+    }, 550);
+  });
+
   setInterval(() => {
-    if (state.mediaMode !== 'video' || !el.videoPlayer.getAttribute('src')) {
+    if (state.mediaMode !== 'video' || !el.videoPlayer.getAttribute('src') || document.visibilityState !== 'visible') {
       stallTicks = 0;
+      frozenFrameTicks = 0;
       return;
     }
     if (el.videoPlayer.paused || el.videoPlayer.ended || state.isSeeking) {
       stallTicks = 0;
+      frozenFrameTicks = 0;
       stallLastTime = el.videoPlayer.currentTime;
+      lastPaintedFrames = el.videoPlayer.getVideoPlaybackQuality?.()?.totalVideoFrames ?? -1;
       return;
     }
     const cur = el.videoPlayer.currentTime;
+    const frames = el.videoPlayer.getVideoPlaybackQuality?.()?.totalVideoFrames ?? -1;
+
+    // Case 1: Audio/time is advancing, but 0 new video frames were painted (frozen GPU decoder/surface!)
+    if (Math.abs(cur - stallLastTime) >= 0.35 && frames >= 0 && lastPaintedFrames >= 0 && frames === lastPaintedFrames) {
+      frozenFrameTicks += 1;
+      if (frozenFrameTicks === 1) {
+        recoverFrozenVideoFrame(false);
+      } else if (frozenFrameTicks >= 2) {
+        frozenFrameTicks = 0;
+        recoverFrozenVideoFrame(true);
+      }
+      stallLastTime = cur;
+      return;
+    } else if (frames >= 0 && frames !== lastPaintedFrames) {
+      frozenFrameTicks = 0;
+      lastPaintedFrames = frames;
+    }
+
+    // Case 2: Stream stalled (time is not advancing at all)
     if (Math.abs(cur - stallLastTime) < 0.02) {
       stallTicks += 1;
       if (stallTicks >= 2) {
@@ -1892,7 +1992,7 @@
       stallTicks = 0;
       stallLastTime = cur;
     }
-  }, 1800);
+  }, 1500);
 
   el.videoPlayer.addEventListener('loadedmetadata', () => {
     el.timeDuration.textContent = formatTime(el.videoPlayer.duration);
