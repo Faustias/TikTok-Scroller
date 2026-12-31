@@ -1825,6 +1825,26 @@ fn main() {
               const key = c.delta > 0 ? 'ArrowDown' : 'ArrowUp';
               const code = c.delta > 0 ? 40 : 38;
               document.dispatchEvent(new KeyboardEvent('keydown', {{ key, code: key, keyCode: code, which: code, bubbles: true }}));
+            }} else if (c.cmd === 'reaction' && c.emoji) {{
+              if (!document.getElementById('__tt-tg-react-css')) {{
+                const st = document.createElement('style');
+                st.id = '__tt-tg-react-css';
+                st.textContent = '@keyframes __ttTgFly{{0%{{opacity:0;transform:translate(0,14px) scale(0.5)}}16%{{opacity:1;transform:translate(calc(var(--d,0px)*0.25),-36px) scale(1.15)}}80%{{opacity:1}}100%{{opacity:0;transform:translate(var(--d,0px),-300px) scale(0.95)}}}}';
+                (document.head || document.documentElement).appendChild(st);
+              }}
+              const el = document.createElement('div');
+              const leftPct = 18 + Math.random() * 64;
+              const drift = Math.round((Math.random() - 0.5) * 80);
+              el.style.cssText = `position:fixed;bottom:92px;left:${{leftPct}}%;z-index:2147483647;pointer-events:none;display:flex;flex-direction:column;align-items:center;gap:2px;--d:${{drift}}px;animation:__ttTgFly 2.2s cubic-bezier(0.16,1,0.3,1) forwards;`;
+              const em = document.createElement('span');
+              em.style.cssText = 'font-size:36px;filter:drop-shadow(0 4px 12px rgba(0,0,0,0.75));';
+              em.textContent = String(c.emoji);
+              const who = document.createElement('span');
+              who.style.cssText = 'font-size:11px;font-weight:700;color:#fff;background:rgba(11,12,16,0.78);padding:2px 8px;border-radius:999px;font-family:Segoe UI,sans-serif;white-space:nowrap;';
+              who.textContent = String(c.senderName || '');
+              el.append(em, who);
+              (document.body || document.documentElement).appendChild(el);
+              setTimeout(() => el.remove(), 2250);
             }}
           }}
         }})

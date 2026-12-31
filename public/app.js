@@ -48,6 +48,12 @@
       tiktokLogoutBtn: 'Sign out',
       tiktokLoginOpened: 'TikTok login window opened. Sign in and close it when done.',
       tiktokLoggedOut: 'TikTok session cleared',
+      accountsDialogTitle: 'TikTok Accounts',
+      addAccountBtn: '+ Add TikTok Account',
+      accountsHint: 'Each account uses its own isolated session. DoomScroll PiP uses the active account immediately; restart the app to switch the embedded TikTok.com tab.',
+      accountActive: 'Active',
+      accountSwitched: 'Switched to {name}',
+      accountDeleted: 'Account removed',
       hkDragResize: 'Hold + LMB Move / RMB Resize / Wheel Scroll',
       hkCloseAll: 'Close all PiP windows',
       doomRegionLabel: 'Feed region',
@@ -287,6 +293,12 @@
       tiktokLogoutBtn: 'Выйти',
       tiktokLoginOpened: 'Открыто окно входа TikTok. Войдите в аккаунт и закройте окно.',
       tiktokLoggedOut: 'Сессия TikTok очищена',
+      accountsDialogTitle: 'Аккаунты TikTok',
+      addAccountBtn: '+ Добавить аккаунт TikTok',
+      accountsHint: 'У каждого аккаунта своя изолированная сессия. DoomScroll PiP сразу использует активный аккаунт; для смены встроенной вкладки TikTok.com перезапустите приложение.',
+      accountActive: 'Активен',
+      accountSwitched: 'Переключено на {name}',
+      accountDeleted: 'Аккаунт удален',
       hkDragResize: 'Зажать + ЛКМ двигать / ПКМ размер / Колёсико листать',
       hkCloseAll: 'Закрыть все окна PiP',
       doomRegionLabel: 'Регион ленты',
@@ -692,7 +704,11 @@
 
     helpDialog: document.getElementById('helpDialog'),
     doomScrollBtn: document.getElementById('doomScrollBtn'),
+    quickLaunchDoomBtn: document.getElementById('quickLaunchDoomBtn'),
     topbarAccountPill: document.getElementById('topbarAccountPill'),
+    accountsDialog: document.getElementById('accountsDialog'),
+    accountsList: document.getElementById('accountsList'),
+    addNewAccountBtn: document.getElementById('addNewAccountBtn'),
     topbarAccountAvatar: document.getElementById('topbarAccountAvatar'),
     topbarAccountFallback: document.getElementById('topbarAccountFallback'),
     topbarAccountName: document.getElementById('topbarAccountName'),
@@ -3318,9 +3334,136 @@
     } catch {}
   }
 
-  if (el.topbarAccountPill && el.doomScrollDialog) {
+  async function renderAccountsDialog() {
+    if (!el.accountsList) return;
+    try {
+      const res = await apiFetch('/api/tiktok/accounts');
+      const list = Array.isArray(res.accounts) ? res.accounts : [];
+      const activeId = res.activeAccountId || 'default';
+      el.accountsList.innerHTML = '';
+      if (list.length === 0) {
+        const empty = document.createElement('div');
+        empty.className = 'tg-empty';
+        empty.textContent = t('tiktokAccountNotSigned');
+        el.accountsList.appendChild(empty);
+        return;
+      }
+      for (const acc of list) {
+        const isActive = acc.id === activeId;
+        const row = document.createElement('div');
+        row.className = 'account-item-row' + (isActive ? ' active' : '');
+        row.onclick = async () => {
+          if (isActive) return;
+          try {
+            const sw = await apiFetch('/api/tiktok/accounts/switch', {
+              method: 'POST',
+              body: JSON.stringify({ accountId: acc.id }),
+            });
+            renderTikTokAccount(true, sw.account || acc);
+            await renderAccountsDialog();
+            showToast(t('accountSwitched', { name: acc.nickname || acc.username || 'Account' }), 2600);
+          } catch (err) {
+            showToast(err.message, 3500);
+          }
+        };
+
+        let avEl;
+        if (acc.avatar) {
+          avEl = document.createElement('img');
+          avEl.className = 'account-item-avatar';
+          avEl.src = `/api/thumb?url=${encodeURIComponent(acc.avatar)}`;
+          avEl.alt = '';
+        } else {
+          avEl = document.createElement('div');
+          avEl.className = 'account-item-avatar';
+          avEl.textContent = (acc.nickname || acc.username || 'T').slice(0, 1).toUpperCase();
+        }
+
+        const info = document.createElement('div');
+        info.className = 'account-item-info';
+        const nm = document.createElement('div');
+        nm.className = 'account-item-name';
+        nm.textContent = acc.nickname || acc.username || 'TikTok Account';
+        const un = document.createElement('div');
+        un.className = 'account-item-user';
+        un.textContent = acc.username ? `@${acc.username}` : '';
+        info.append(nm, un);
+
+        row.append(avEl, info);
+
+        if (isActive) {
+          const badge = document.createElement('span');
+          badge.className = 'account-active-badge';
+          badge.textContent = t('accountActive');
+          row.appendChild(badge);
+        }
+
+        const delBtn = document.createElement('button');
+        delBtn.type = 'button';
+        delBtn.className = 'btn btn-secondary btn-xs';
+        delBtn.textContent = '✕';
+        delBtn.title = t('tiktokLogoutBtn');
+        delBtn.onclick = async (e) => {
+          e.stopPropagation();
+          try {
+            const r = await apiFetch(`/api/tiktok/accounts/${encodeURIComponent(acc.id)}`, { method: 'DELETE' });
+            renderTikTokAccount(Boolean(r.account), r.account || null);
+            await renderAccountsDialog();
+            showToast(t('accountDeleted'), 2200);
+          } catch (err) {
+            showToast(err.message, 3500);
+          }
+        };
+        row.appendChild(delBtn);
+
+        el.accountsList.appendChild(row);
+      }
+    } catch {}
+  }
+
+  if (el.topbarAccountPill && el.accountsDialog) {
     el.topbarAccountPill.addEventListener('click', () => {
-      el.doomScrollBtn?.click();
+      el.accountsDialog.showModal();
+      renderAccountsDialog();
+    });
+    el.accountsDialog.addEventListener('close', () => {
+      el.accountsDialog.returnValue = '';
+    });
+  }
+
+  if (el.addNewAccountBtn) {
+    el.addNewAccountBtn.addEventListener('click', async () => {
+      try {
+        await apiFetch('/api/tiktok/accounts/add', { method: 'POST' });
+        showToast(t('tiktokLoginOpened'), 4500);
+        await renderAccountsDialog();
+        setTimeout(() => {
+          refreshTikTokAccountStatus();
+          if (el.accountsDialog?.open) renderAccountsDialog();
+        }, 5000);
+      } catch (err) {
+        showToast(err.message, 4000);
+      }
+    });
+  }
+
+  if (el.quickLaunchDoomBtn) {
+    el.quickLaunchDoomBtn.addEventListener('click', async () => {
+      if (state.tiktokAccountMode && window.__ttEmbeddedTikTok && typeof window.__ttWinCtrl === 'function') {
+        window.__ttWinCtrl('tiktok-pip');
+        showToast(t('openedInDoomToast'), 2200);
+        return;
+      }
+      if (state.activeCollection && state.currentIndex >= 0 && el.openInDoomBtn) {
+        el.openInDoomBtn.click();
+        return;
+      }
+      try {
+        await apiFetch('/api/doomscroll/launch-tauri', { method: 'POST', body: JSON.stringify({}) });
+        showToast(t('doomLaunched'), 2200);
+      } catch (err) {
+        showToast(err.message, 3500);
+      }
     });
   }
 
@@ -4328,6 +4471,14 @@
 
   window.TTTogetherBridge = {
     showToast,
+    sendTikTokLiveReaction: (emoji, senderName) => {
+      if (!state.tiktokAccountMode) return;
+      fetch('/api/together/tiktok-live-cmd', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ cmd: 'reaction', emoji, senderName }),
+      }).catch(() => {});
+    },
     prefetchRemoteUrls: prefetchTogetherUrls,
     getUpcomingUrls: () => {
       if (state.tiktokAccountMode && Array.isArray(state.tiktokLiveVideo?.upcoming)) {

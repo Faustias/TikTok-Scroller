@@ -148,6 +148,9 @@
             <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>
             <span id="togetherBtnLabel">Together</span>
           </button>
+          <button type="button" class="icon-btn glass quick-doom-btn" id="quickLaunchDoomBtn" title="Quick launch DoomScroll PiP" aria-label="Quick launch DoomScroll PiP">
+            <svg viewBox="0 0 24 24" width="14" height="14" fill="currentColor" aria-hidden="true"><polygon points="6 4 20 12 6 20 6 4"/></svg>
+          </button>
           <button type="button" class="btn btn-sm doom-topbar-btn glass" id="doomScrollBtn" data-i18n-title="doomBtnTitle" title="DoomScroll PiP Mode">
             <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="3" width="20" height="14" rx="2"/><rect x="12" y="9" width="8" height="6" rx="1" fill="currentColor" stroke="none"/></svg>
             <span data-i18n="doomBtnLabel">DoomScroll PiP</span>
@@ -346,10 +349,6 @@
 
       <!-- Embedded TikTok.com Account Feed Stage (hosted inside TT Scroller window) -->
       <div class="tiktok-account-stage" id="tiktokAccountStage" hidden>
-        <div class="tiktok-stage-bar">
-          <span class="tiktok-stage-title" data-i18n="tiktokFeedNavBtn">TikTok.com For You (Account)</span>
-          <button type="button" class="btn btn-primary btn-sm" id="tiktokStageOpenPipBtn" data-i18n="openInDoomShort">Open in DoomScroll PiP</button>
-        </div>
         <div class="tiktok-stage-mount" id="tiktokStageMount">
           <div class="tiktok-stage-hint" id="tiktokStageHint" data-i18n="tiktokStageLoading">Loading TikTok.com feed…</div>
         </div>
@@ -935,6 +934,23 @@
         </div>
         <p class="field-hint" data-i18n="doomHotkeysHint">Click any bind button and press a key combination (e.g. Ctrl+Alt+L or F8). Press Esc to cancel.</p>
       </div>
+    </div>
+  </dialog>
+
+  <!-- Native Modal Dialog: Multi-Account Switcher -->
+  <dialog id="accountsDialog" class="modal" closedby="any" aria-labelledby="accountsDialogTitle">
+    <div class="modal-header">
+      <h1 id="accountsDialogTitle" data-i18n="accountsDialogTitle">TikTok Accounts</h1>
+      <form method="dialog">
+        <button type="submit" value="cancel" class="icon-btn" data-i18n-aria="close" aria-label="Close">✕</button>
+      </form>
+    </div>
+    <div class="modal-body">
+      <div class="accounts-list" id="accountsList"></div>
+      <div class="modal-footer" style="margin-top: 12px;">
+        <button type="button" class="btn btn-primary full-width" id="addNewAccountBtn" data-i18n="addAccountBtn">+ Add TikTok Account</button>
+      </div>
+      <p class="field-hint" data-i18n="accountsHint">Each account uses its own isolated session. DoomScroll PiP uses the active account immediately; restart the app to switch the embedded TikTok.com tab.</p>
     </div>
   </dialog>
 

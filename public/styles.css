@@ -2419,6 +2419,96 @@ kbd {
   color: var(--text-primary);
 }
 
+.quick-doom-btn {
+  width: 30px;
+  height: 30px;
+  border-radius: 9px;
+  background: rgba(254, 44, 85, 0.22);
+  border: 1px solid rgba(254, 44, 85, 0.55);
+  color: #ff8aa0;
+  display: grid;
+  place-items: center;
+  transition: background 0.14s, color 0.14s, transform 0.12s;
+}
+
+.quick-doom-btn:hover {
+  background: #fe2c55;
+  color: #fff;
+  transform: scale(1.06);
+}
+
+.accounts-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-height: 320px;
+  overflow-y: auto;
+}
+
+.account-item-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 9px 11px;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid var(--border);
+  cursor: pointer;
+  transition: border-color 0.14s, background 0.14s;
+}
+
+.account-item-row:hover {
+  background: rgba(255, 255, 255, 0.08);
+  border-color: var(--border-strong);
+}
+
+.account-item-row.active {
+  border-color: rgba(37, 244, 238, 0.6);
+  background: rgba(37, 244, 238, 0.1);
+}
+
+.account-item-avatar {
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+  object-fit: cover;
+  background: linear-gradient(135deg, #fe2c55, #25f4ee);
+  display: grid;
+  place-items: center;
+  font-weight: 800;
+  font-size: 13px;
+  color: #fff;
+  flex-shrink: 0;
+}
+
+.account-item-info {
+  flex: 1;
+  min-width: 0;
+}
+
+.account-item-name {
+  font-size: 13.5px;
+  font-weight: 700;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.account-item-user {
+  font-size: 11.5px;
+  color: var(--text-secondary);
+}
+
+.account-active-badge {
+  font-size: 10.5px;
+  font-weight: 700;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: rgba(37, 244, 238, 0.18);
+  color: #25f4ee;
+  border: 1px solid rgba(37, 244, 238, 0.45);
+}
+
 .together-topbar-btn.active {
   background: rgba(37, 244, 238, 0.18);
   border-color: #25f4ee;

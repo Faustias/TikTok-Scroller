@@ -812,6 +812,7 @@
   // Flying Emoji Reactions over #videoFrame
   // -------------------------------------------------------------------------
   function spawnFlyingEmoji(emoji, senderName) {
+    window.TTTogetherBridge?.sendTikTokLiveReaction?.(emoji, senderName);
     const layer = el.stageReactionsLayer;
     if (!layer) return;
     const item = document.createElement('div');

@@ -64,12 +64,38 @@ let store = {
   collections: [],
   lastCollectionId: null,
   tiktokAccount: null,
+  tiktokAccounts: [],
+  activeAccountId: 'default',
   doomscroll: {
     ...DEFAULT_DOOMSCROLL_CONFIG,
     dynamicOpacity: { ...DEFAULT_DOOMSCROLL_CONFIG.dynamicOpacity },
     hotkeys: { ...DEFAULT_DOOMSCROLL_CONFIG.hotkeys },
   },
 };
+
+let pendingLoginAccountId = null;
+
+function getActiveAccountEntry() {
+  if (!Array.isArray(store.tiktokAccounts)) store.tiktokAccounts = [];
+  if (store.tiktokAccounts.length === 0 && store.tiktokAccount) {
+    store.tiktokAccounts.push({
+      id: 'default',
+      username: store.tiktokAccount.username || store.tiktokAccount.nickname || 'account',
+      nickname: store.tiktokAccount.nickname || store.tiktokAccount.username || 'Account',
+      avatar: store.tiktokAccount.avatar || '',
+      profileName: 'tauri-webview-profile',
+      updatedAt: store.tiktokAccount.updatedAt || Date.now(),
+    });
+    store.activeAccountId = 'default';
+  }
+  return store.tiktokAccounts.find((a) => a.id === store.activeAccountId) || store.tiktokAccounts[0] || null;
+}
+
+function getActiveWebviewProfileDir() {
+  const acc = getActiveAccountEntry();
+  const folder = (acc && acc.profileName) ? acc.profileName : 'tauri-webview-profile';
+  return path.join(DATA_DIR, folder);
+}
 
 function loadStore() {
   try {
@@ -85,6 +111,13 @@ function loadStore() {
       if (parsed && parsed.tiktokAccount && typeof parsed.tiktokAccount === 'object') {
         store.tiktokAccount = parsed.tiktokAccount;
       }
+      if (parsed && Array.isArray(parsed.tiktokAccounts)) {
+        store.tiktokAccounts = parsed.tiktokAccounts;
+      }
+      if (parsed && typeof parsed.activeAccountId === 'string') {
+        store.activeAccountId = parsed.activeAccountId;
+      }
+      getActiveAccountEntry();
       if (parsed && parsed.doomscroll && typeof parsed.doomscroll === 'object') {
         store.doomscroll = {
           ...DEFAULT_DOOMSCROLL_CONFIG,
@@ -1371,7 +1404,7 @@ function launchTauriPip(overrideUrl = '') {
   const targetUrl = hasOverride
     ? overrideUrl.trim()
     : (isTikTokLive ? 'https://www.tiktok.com/foryou' : `http://${HOST}:${PORT}/pip.html`);
-  const webviewDataDir = path.join(DATA_DIR, 'tauri-webview-profile');
+  const webviewDataDir = getActiveWebviewProfileDir();
   fs.mkdirSync(webviewDataDir, { recursive: true });
 
   doomState.running = true;
@@ -1655,18 +1688,125 @@ const server = http.createServer(async (req, res) => {
       return sendJson(res, 200, { ok: true, collections: store.collections.length, version: getAppVersion() });
     }
 
-    // TikTok Account Login (uses shared Tauri WebView2 profile when Rust PiP is installed, else Edge/Chrome)
+    // TikTok Account Login & Multi-Account Management
     if (req.method === 'GET' && pathname === '/api/tiktok/account') {
-      const tauriProfile = path.join(DATA_DIR, 'tauri-webview-profile');
+      const tauriProfile = getActiveWebviewProfileDir();
       const edgeProfile = path.join(DATA_DIR, 'pip-profile');
       const hasTauriSession = fs.existsSync(path.join(tauriProfile, 'EBWebView', 'Default', 'Network', 'Cookies'))
         || fs.existsSync(path.join(tauriProfile, 'EBWebView', 'Default', 'Cookies'));
       const hasEdgeSession = fs.existsSync(path.join(edgeProfile, 'Default', 'Network', 'Cookies'))
         || fs.existsSync(path.join(edgeProfile, 'Default', 'Cookies'));
+      const activeAcc = getActiveAccountEntry();
       return sendJson(res, 200, {
         ok: true,
-        hasSession: hasTauriSession || hasEdgeSession || Boolean(store.tiktokAccount),
-        account: store.tiktokAccount || null,
+        hasSession: hasTauriSession || hasEdgeSession || Boolean(store.tiktokAccount) || Boolean(activeAcc),
+        account: activeAcc || store.tiktokAccount || null,
+        accounts: store.tiktokAccounts || [],
+        activeAccountId: store.activeAccountId || 'default',
+      });
+    }
+
+    if (req.method === 'GET' && pathname === '/api/tiktok/accounts') {
+      getActiveAccountEntry();
+      return sendJson(res, 200, {
+        ok: true,
+        accounts: store.tiktokAccounts || [],
+        activeAccountId: store.activeAccountId || 'default',
+      });
+    }
+
+    if (req.method === 'POST' && pathname === '/api/tiktok/accounts/add') {
+      const tauriExe = findTauriPipExe();
+      const newId = 'acc_' + crypto.randomBytes(4).toString('hex');
+      const profileName = `tauri-webview-profile-${newId}`;
+      const webviewDataDir = path.join(DATA_DIR, profileName);
+      fs.mkdirSync(webviewDataDir, { recursive: true });
+      pendingLoginAccountId = newId;
+      store.tiktokAccounts.push({
+        id: newId,
+        username: '',
+        nickname: 'New Account (signing in...)',
+        avatar: '',
+        profileName,
+        updatedAt: Date.now(),
+      });
+      store.activeAccountId = newId;
+      scheduleSave();
+      if (tauriExe) {
+        spawn(tauriExe, [], {
+          detached: true,
+          stdio: 'ignore',
+          cwd: path.dirname(tauriExe),
+          env: {
+            ...process.env,
+            TT_LOGIN_MODE: '1',
+            TT_PIP_URL: 'https://www.tiktok.com/login',
+            TT_WEBVIEW_DATA_DIR: webviewDataDir,
+          },
+        }).unref();
+        return sendJson(res, 200, { ok: true, accountId: newId, accounts: store.tiktokAccounts, activeAccountId: store.activeAccountId });
+      }
+      return sendJson(res, 400, { error: 'Rust + Tauri PiP binary is required for multi-account login.' });
+    }
+
+    if (req.method === 'POST' && pathname === '/api/tiktok/accounts/switch') {
+      const body = await readJsonBody(req);
+      const targetId = String(body.accountId || '').trim();
+      const found = (store.tiktokAccounts || []).find((a) => a.id === targetId);
+      if (!found) return sendJson(res, 404, { error: 'Account not found' });
+      store.activeAccountId = found.id;
+      store.tiktokAccount = {
+        username: found.username || found.nickname,
+        nickname: found.nickname || found.username,
+        avatar: found.avatar || '',
+        updatedAt: Date.now(),
+      };
+      saveStoreNow();
+      broadcastDoom('tiktok-account', {
+        hasSession: true,
+        account: store.tiktokAccount,
+        accounts: store.tiktokAccounts,
+        activeAccountId: store.activeAccountId,
+      });
+      return sendJson(res, 200, {
+        ok: true,
+        account: store.tiktokAccount,
+        accounts: store.tiktokAccounts,
+        activeAccountId: store.activeAccountId,
+      });
+    }
+
+    const delAccMatch = pathname.match(/^\/api\/tiktok\/accounts\/([^/]+)$/);
+    if (req.method === 'DELETE' && delAccMatch) {
+      const targetId = decodeURIComponent(delAccMatch[1]);
+      const idx = (store.tiktokAccounts || []).findIndex((a) => a.id === targetId);
+      if (idx === -1) return sendJson(res, 404, { error: 'Account not found' });
+      const [removed] = store.tiktokAccounts.splice(idx, 1);
+      if (removed && removed.profileName) {
+        try { fs.rmSync(path.join(DATA_DIR, removed.profileName), { recursive: true, force: true }); } catch {}
+      }
+      if (store.activeAccountId === targetId) {
+        const nextAcc = store.tiktokAccounts[0] || null;
+        store.activeAccountId = nextAcc ? nextAcc.id : 'default';
+        store.tiktokAccount = nextAcc ? {
+          username: nextAcc.username,
+          nickname: nextAcc.nickname,
+          avatar: nextAcc.avatar,
+          updatedAt: Date.now(),
+        } : null;
+      }
+      saveStoreNow();
+      broadcastDoom('tiktok-account', {
+        hasSession: Boolean(store.tiktokAccount),
+        account: store.tiktokAccount,
+        accounts: store.tiktokAccounts,
+        activeAccountId: store.activeAccountId,
+      });
+      return sendJson(res, 200, {
+        ok: true,
+        accounts: store.tiktokAccounts,
+        activeAccountId: store.activeAccountId,
+        account: store.tiktokAccount,
       });
     }
 
@@ -1681,15 +1821,50 @@ const server = http.createServer(async (req, res) => {
       if (!username && !nickname) {
         return sendJson(res, 400, { error: 'Missing account info' });
       }
-      store.tiktokAccount = {
+      const accObj = {
         username: username || nickname,
         nickname: nickname || username,
         avatar,
         updatedAt: Date.now(),
       };
+      store.tiktokAccount = accObj;
+
+      if (!Array.isArray(store.tiktokAccounts)) store.tiktokAccounts = [];
+      const targetId = pendingLoginAccountId || store.activeAccountId || 'default';
+      let entry = store.tiktokAccounts.find((a) => a.id === targetId);
+      if (!entry) {
+        entry = store.tiktokAccounts.find((a) => a.username && a.username.toLowerCase() === accObj.username.toLowerCase());
+      }
+      if (entry) {
+        entry.username = accObj.username;
+        entry.nickname = accObj.nickname;
+        entry.avatar = accObj.avatar;
+        entry.updatedAt = accObj.updatedAt;
+        store.activeAccountId = entry.id;
+      } else {
+        const id = pendingLoginAccountId || 'default';
+        store.tiktokAccounts.push({
+          id,
+          ...accObj,
+          profileName: id === 'default' ? 'tauri-webview-profile' : `tauri-webview-profile-${id}`,
+        });
+        store.activeAccountId = id;
+      }
+      pendingLoginAccountId = null;
+
       scheduleSave();
-      broadcastDoom('tiktok-account', { hasSession: true, account: store.tiktokAccount });
-      return sendJson(res, 200, { ok: true, account: store.tiktokAccount });
+      broadcastDoom('tiktok-account', {
+        hasSession: true,
+        account: store.tiktokAccount,
+        accounts: store.tiktokAccounts,
+        activeAccountId: store.activeAccountId,
+      });
+      return sendJson(res, 200, {
+        ok: true,
+        account: store.tiktokAccount,
+        accounts: store.tiktokAccounts,
+        activeAccountId: store.activeAccountId,
+      });
     }
 
     // Account Collections list & Sync status (reported by embedded logged-in TikTok WebView2)
@@ -1741,7 +1916,7 @@ const server = http.createServer(async (req, res) => {
     if (req.method === 'POST' && pathname === '/api/tiktok/login') {
       const tauriExe = findTauriPipExe();
       if (tauriExe) {
-        const webviewDataDir = path.join(DATA_DIR, 'tauri-webview-profile');
+        const webviewDataDir = getActiveWebviewProfileDir();
         fs.mkdirSync(webviewDataDir, { recursive: true });
         spawn(tauriExe, [], {
           detached: true,
@@ -1782,7 +1957,8 @@ const server = http.createServer(async (req, res) => {
       killAllPipProcessesSync();
       store.tiktokAccount = null;
       saveStoreNow();
-      for (const dir of [path.join(DATA_DIR, 'tauri-webview-profile'), path.join(DATA_DIR, 'pip-profile')]) {
+      const activeDir = getActiveWebviewProfileDir();
+      for (const dir of [activeDir, path.join(DATA_DIR, 'pip-profile')]) {
         try { fs.rmSync(dir, { recursive: true, force: true }); } catch {}
       }
       broadcastDoom('tiktok-account', { hasSession: false, account: null });
@@ -2628,6 +2804,8 @@ const server = http.createServer(async (req, res) => {
             currentTime: body.currentTime,
             seek: Boolean(body.seek),
             delta: Number(body.delta) || 0,
+            emoji: typeof body.emoji === 'string' ? body.emoji.slice(0, 8) : '',
+            senderName: typeof body.senderName === 'string' ? body.senderName.slice(0, 32) : '',
             ts: Date.now(),
           });
           if (togetherLiveCmdQueue.length > 16) {
