@@ -26,4 +26,5 @@ windows-sys = { version = "0.59", features = [
 lto = true
 codegen-units = 1
 opt-level = "s"
+panic = "abort"
 strip = true
